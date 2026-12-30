@@ -1,0 +1,28 @@
+{
+  "id": "animeflv",
+  "name": "AnimeFLV",
+  "version": "0.1.0",
+  "apiVersion": 37,
+  "entry": "plugin.js",
+  "description": "AnimeFLV (animeflv.com.mx) dentro de Kino: portada propia con los últimos episodios y los animes agregados, y los capítulos de cada título. No pide cuenta. Plugin no oficial. Esta versión todavía no reproduce video ni tiene buscador.",
+  "author": "Fullangel",
+  "homepage": "https://animeflv.com.mx/",
+  "icon": "icon.png",
+  "categories": ["anime"],
+  "hosts": ["animeflv.com.mx"],
+  "capabilities": ["home", "episodes", "screen", "resolve"],
+  "section": { "label": "AnimeFLV" },
+  "screen": {
+    "label": "AnimeFLV",
+    "iconFile": "menu-icon.png",
+    "menuOpens": "screen"
+  },
+  "color": "#00B5E2",
+  "theme": {
+    "accent": "#00B5E2",
+    "onAccent": "#09090B",
+    "background": "#09090B",
+    "surface": "#19191F"
+  },
+  "settings": []
+}
