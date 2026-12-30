@@ -139,6 +139,33 @@ function parseAnimes(html) {
   return items;
 }
 
+// El sitio solo da posters pequeños y verticales, que a pantalla ancha se ven borrosos: el arte de
+// la portada sale de TMDB, que Kino consulta con su propia clave.
+const ART = "https://image.tmdb.org/t/p/";
+const ART_CANDIDATES = 12;
+
+async function artOf(title) {
+  // TMDB agrupa las temporadas en una sola serie.
+  const query = title.replace(/\s*:?\s*(?:\d+(?:st|nd|rd|th) season|season \d+|part \d+)\b.*$/i, "").trim() || title;
+  try {
+    const answer = await Promise.race([kino.tmdb("/search/multi", { query, language: "es-MX" }), kino.sleep(4000)]);
+    const hit = (answer?.results || []).find((r) =>
+      (r.media_type === "tv" || r.media_type === "movie") && r.genre_ids?.includes(16) && r.backdrop_path && r.poster_path);
+    return hit && { wide: ART + "w1280" + hit.backdrop_path, tall: ART + "w780" + hit.poster_path };
+  } catch (e) {
+    log("tmdb", "fallo:", e.code || "", e.message);
+    return undefined;
+  }
+}
+
+async function featuredOf(animes) {
+  const plain = animes.slice(0, MAX_STARS);
+  if (typeof kino.tmdb !== "function") return plain;
+  const found = await Promise.all(animes.slice(0, ART_CANDIDATES).map(async (a) => ({ ...a, art: await artOf(a.title) })));
+  const sharp = found.filter((a) => a.art).slice(0, MAX_STARS);
+  return sharp.length ? sharp : plain;
+}
+
 async function frontPage() {
   let html;
   try { html = await getHtml(BASE); }
@@ -153,9 +180,8 @@ async function frontPage() {
   const rows = [];
   if (episodios.length) rows.push({ id: "episodios", title: "Últimos episodios", genre: "anime", items: episodios });
   if (animes.length) rows.push({ id: "animes", title: "Últimos animes agregados", genre: "anime", ref: "todos", items: animes });
-  const featured = animes.slice(0, 6);
   if (!rows.length) throw kino.error("unavailable", "animeflv no devolvió filas");
-  return { rows, featured };
+  return { rows, animes };
 }
 
 export async function home() {
@@ -215,11 +241,11 @@ export async function search(query) {
 
 function heroOf(item) {
   if (!item) return undefined;
-  return { title: item.title, image: item.poster, text: item.overview ? item.overview.slice(0, 300) : undefined };
+  return { title: item.title, image: item.art?.wide || item.poster, text: item.overview ? item.overview.slice(0, 300) : undefined };
 }
 
 export async function section() {
-  const { rows, featured } = await frontPage();
+  const { rows, featured } = await loadPage();
   return { hero: heroOf(featured[0]), rows };
 }
 
@@ -285,9 +311,10 @@ async function assertAlive(url) {
   let r;
   try { r = await kino.fetch(url, { timeoutMs: 5000 }); }
   catch { return; }
-  if (r.status === 404 || r.status === 410) throw kino.error("not_found", "archivo borrado");
   const text = await r.text().catch(() => "");
-  if (DELETED.test(text)) throw kino.error("not_found", "archivo borrado");
+  const deleted = DELETED.exec(text);
+  log(hostOf(url), "respondio", r.status, deleted ? "aviso: " + deleted[0] : "");
+  if (r.status === 404 || r.status === 410 || deleted) throw kino.error("not_found", "archivo borrado");
 }
 
 async function resolveMp4upload(url) {
@@ -306,7 +333,16 @@ async function resolveMp4upload(url) {
 
 async function resolveVoe(url) {
   await assertAlive(url);
-  const page = await kino.browser.capture(url, { match: VIDEO_REQUEST, timeoutMs: 18000 });
+  const started = Date.now();
+  let page;
+  try { page = await kino.browser.capture(url, { match: VIDEO_REQUEST, timeoutMs: 18000 }); }
+  catch (e) {
+    log("voe", "captura fallo:", e.code || "", e.message, (Date.now() - started) + " ms");
+    throw e;
+  }
+  // Solo servidor y archivo: la query lleva tokens.
+  log("voe", "capturo", page.media.length, "en", hostOf(page.finalUrl), (Date.now() - started) + " ms:",
+    page.media.map((m) => hostOf(m.url) + " " + m.url.split(/[?#]/)[0].split("/").pop()).join(", "));
   const copies = new Map(page.media.map((m) => [m.url, { url: m.url, mime: mimeOf(m.url), headers: m.headers }]));
   if (!copies.size) throw kino.error("unavailable", "la pagina no pidio video");
   const [first, ...rest] = [...copies.values()].sort((a, b) => /\/master\.txt/.test(a.url) - /\/master\.txt/.test(b.url));
@@ -383,7 +419,8 @@ const pages = new Map();
 async function loadPage() {
   const kept = pages.get("home");
   if (kept && Date.now() - kept.at < PAGE_TTL) return kept.page;
-  const page = await frontPage();
+  const { rows, animes } = await frontPage();
+  const page = { rows, featured: await featuredOf(animes) };
   pages.set("home", { page, at: Date.now() });
   return page;
 }
@@ -397,7 +434,7 @@ function starCard(item) {
   return {
     type: "heroCard", title: item.title,
     text: item.overview ? shorten(item.overview, 160) : undefined,
-    image: item.poster,
+    image: item.art?.wide || item.poster,
     buttons: [{ type: "ElevatedButton", icon: "play", labelText: "Ver ahora",
       onPressed: { go: { title: { ref: item.ref, kind: item.kind, id: item.id, title: item.title } } } }],
   };
@@ -424,11 +461,12 @@ function pageNodes(page) {
   ];
 }
 
-function coverPage(item) {
+function coverPage(item, device) {
+  const art = device === "phone" ? item.art?.tall : item.art?.wide;
   return {
     type: "Stack", key: "portada-" + item.id, fill: true, height: STAGE_HEIGHT,
     children: [
-      { type: "Image", url: item.poster, alt: item.title, fit: "cover", focus: "top", fill: true, height: STAGE_HEIGHT, fallback: { type: "Stack", color: "surface", children: [] } },
+      { type: "Image", url: art || item.poster, alt: item.title, fit: "cover", focus: "top", fill: true, height: STAGE_HEIGHT, fallback: { type: "Stack", color: "surface", children: [] } },
       { type: "Image", url: SHADE_TOP, fit: "cover", fill: true, height: 160, positioned: { top: 0, left: 0, right: 0 } },
       { type: "Image", url: SHADE_BOTTOM, fit: "cover", fill: true, height: 320, positioned: { bottom: 0, left: 0, right: 0 } },
       {
@@ -450,7 +488,7 @@ function immersiveScreen(page, failed, { device, insets }) {
   const stars = (page?.featured || []).slice(0, MAX_STARS);
   const searchBtn = { type: "IconButton", icon: "search", labelText: "Buscar en AnimeFLV", onPressed: { go: { search: { q: "" } } } };
   let stage = { type: "SizedBox", height: 160, fill: true };
-  if (stars.length) stage = { type: "PageView", key: "destacados", autoPlayMs: 7000, children: stars.map(coverPage) };
+  if (stars.length) stage = { type: "PageView", key: "destacados", autoPlayMs: 7000, children: stars.map((s) => coverPage(s, device)) };
   else if (!page && !failed) stage = { type: "Skeleton", shape: "block", height: STAGE_HEIGHT, fill: true };
   const below = failed ? FAILED : page ? railsOf(page.rows) : SKELETON.slice(1);
   return {
