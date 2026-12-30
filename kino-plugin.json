@@ -1,7 +1,7 @@
 {
   "id": "animeflv",
   "name": "AnimeFLV",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "apiVersion": 37,
   "entry": "plugin.js",
   "description": "AnimeFLV (animeflv.com.mx) dentro de Kino: portada propia, fichas, capítulos, catálogo con géneros, búsqueda y reproducción desde MP4Upload y VOE. No pide cuenta. Plugin no oficial.",

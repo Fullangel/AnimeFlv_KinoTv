@@ -311,7 +311,8 @@ async function assertAlive(url) {
   let r;
   try { r = await kino.fetch(url, { timeoutMs: 5000 }); }
   catch { return; }
-  const text = await r.text().catch(() => "");
+  let text = "";
+  try { text = r.text(); } catch { /* sin texto decide el estado */ }
   const deleted = DELETED.exec(text);
   log(hostOf(url), "respondio", r.status, deleted ? "aviso: " + deleted[0] : "");
   if (r.status === 404 || r.status === 410 || deleted) throw kino.error("not_found", "archivo borrado");
