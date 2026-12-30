@@ -648,7 +648,11 @@ function immersiveScreen(page, failed, { device, insets }) {
   const tv = device === "tv";
   const top = (insets?.top || 0) + (tv ? 16 : 4);
   const stars = (page?.featured || []).slice(0, MAX_STARS);
-  const searchBtn = { type: "IconButton", icon: "search", labelText: "Buscar en TYanime", onPressed: { go: { search: { q: "" } } } };
+  // Sin barra de Kino el icono se pinta oscuro y se pierde sobre la portada: el círculo le da fondo y contraste.
+  const searchBtn = {
+    type: "Stack", background: "primary", borderRadius: "full",
+    children: [{ type: "IconButton", icon: "search", labelText: "Buscar en TYanime", onPressed: { go: { search: { q: "" } } } }],
+  };
   let stage = { type: "SizedBox", height: 160, fill: true };
   if (stars.length) stage = { type: "PageView", key: "destacados", autoPlayMs: 7000, children: stars.map((s) => coverPage(s, device)) };
   else if (!page && !failed) stage = { type: "Skeleton", shape: "block", height: STAGE_HEIGHT, fill: true };

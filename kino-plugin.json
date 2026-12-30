@@ -1,7 +1,7 @@
 {
   "id": "tyanime",
   "name": "TYanime",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 37,
   "entry": "plugin.js",
   "description": "Anime de tyanime.net: series, películas y OVA, con portada propia, buscador, categorías por género y varios servidores de video. No pide cuenta. Plugin no oficial.",
