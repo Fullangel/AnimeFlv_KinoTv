@@ -21,7 +21,7 @@
 - **Catálogo** con todos los animes, en emisión, películas, OVA y 20 géneros.
 - **Búsqueda** en todo el catálogo del sitio, también por títulos alternativos.
 - **Fichas de título** con sinopsis, póster y capítulos.
-- **Reproducción** desde MP4Upload, YourUpload, OK.ru, Sendvid y MEGA. Si ninguno funciona, prueba Uqload, Playnixes, Habetar y Streamtape. Byse y DoodStream no se admiten (piden una verificación).
+- **Reproducción** desde MP4Upload, YourUpload, OK.ru, Sendvid y MEGA. Si ninguno funciona, prueba Playnixes, Habetar, Streamtape y Uqload. Byse y DoodStream no se admiten (piden una verificación).
 - **Calidad:** empieza por el servidor de mayor resolución y la muestra junto a su nombre ("MP4Upload 1080p"). En OK.ru se elige en el reproductor.
 - **Pantalla propia** con destacados y filas navegables.
 
@@ -33,7 +33,7 @@ Necesitas Kino 0.9.96 o superior.
 
 1. En Kino, abre **Plugins** (en la TV, **Ajustes > Plugins**).
 2. Toca **+** (en la TV, **Agregar**).
-3. Escribe `Fullangel/AnimeFlv_KinoTv` y confirma.
+3. Escribe `Fullangel/TYAnime_KinoTv` y confirma.
 4. Revisa los permisos y toca **Instalar**.
 
 ## Permisos

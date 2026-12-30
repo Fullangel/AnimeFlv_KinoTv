@@ -1,7 +1,7 @@
 {
   "id": "animeflv",
   "name": "TYanime",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "apiVersion": 37,
   "entry": "plugin.js",
   "description": "TYanime (tyanime.net) dentro de Kino: portada propia, fichas, capítulos, catálogo con géneros, búsqueda y varios servidores con su calidad. No pide cuenta. Plugin no oficial.",

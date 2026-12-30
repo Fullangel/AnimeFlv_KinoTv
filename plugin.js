@@ -447,19 +447,19 @@ async function assertAlive(url) {
   if (r.status === 404 || r.status === 410 || deleted) throw kino.error("not_found", "archivo borrado");
 }
 
-async function captureStream(url) {
+async function captureStream(url, match = VIDEO_REQUEST) {
   await assertAlive(url);
   const host = hostOf(url);
   const started = Date.now();
   let page;
-  try { page = await kino.browser.capture(url, { match: VIDEO_REQUEST, timeoutMs: 18000 }); }
+  try { page = await kino.browser.capture(url, { match, timeoutMs: 18000 }); }
   catch (e) {
     log(host, "captura fallo:", e.code || "", e.message, (Date.now() - started) + " ms");
     throw e;
   }
-  // Solo servidor y archivo: la query lleva tokens.
+  // Solo servidor (con su puerto) y archivo: la query lleva tokens.
   log(host, "capturo", page.media.length, "en", hostOf(page.finalUrl), (Date.now() - started) + " ms:",
-    page.media.map((m) => hostOf(m.url) + " " + m.url.split(/[?#]/)[0].split("/").pop()).join(", "));
+    page.media.map((m) => m.url.split("/")[2] + " " + m.url.split(/[?#]/)[0].split("/").pop()).join(", "));
   const copies = new Map(page.media.map((m) => [m.url, { url: m.url, mime: mimeOf(m.url), headers: m.headers }]));
   if (!copies.size) throw kino.error("unavailable", "la pagina no pidio video");
   const [first, ...rest] = [...copies.values()].sort((a, b) => /\/master\.txt/.test(a.url) - /\/master\.txt/.test(b.url));
@@ -473,11 +473,13 @@ const SERVERS = [
   { host: "ok.ru", name: "OK.ru", way: "direct", open: okStream },
   { host: "sendvid.com", name: "Sendvid", way: "direct", open: (url) => fileStream(url, /<source\b[^>]*\bsrc="(https:[^"]+)"/i, "https://sendvid.com/") },
   { host: "mega.nz", name: "MEGA", way: "mega", open: megaStream },
-  { host: "uqload.vc", name: "Uqload", way: "capture", open: captureStream },
-  { host: "uqload.cx", name: "Uqload", way: "capture", open: captureStream },
-  { host: "playnixes.com", name: "Playnixes", way: "capture", open: captureStream },
-  { host: "habetar.com", name: "Habetar", way: "capture", open: captureStream },
-  { host: "streamtape.com", name: "Streamtape", way: "capture", open: captureStream },
+  { host: "playnixes.com", name: "Playnixes", way: "capture", open: (url) => captureStream(url) },
+  { host: "habetar.com", name: "Habetar", way: "capture", open: (url) => captureStream(url) },
+  // La propia página de Streamtape termina en ".mp4": solo vale la petición del video.
+  { host: "streamtape.com", name: "Streamtape", way: "capture", open: (url) => captureStream(url, "/get_video\\?") },
+  // Uqload va al final: en la app abrió la página, pero falló la conexión con su servidor de video (causa sin conocer).
+  { host: "uqload.vc", name: "Uqload", way: "capture", open: (url) => captureStream(url) },
+  { host: "uqload.cx", name: "Uqload", way: "capture", open: (url) => captureStream(url) },
 ];
 
 async function openServer(server, url) {
