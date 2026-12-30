@@ -1,14 +1,23 @@
-// Kino plugin: AnimeFLV (animeflv.com.mx) — primera parte: portada, fichas y capítulos.
-// Sin búsqueda ni reproducción todavía. Un solo archivo ESM, sin dependencias, para QuickJS.
+// Kino plugin: AnimeFLV (animeflv.com.mx) — portada, fichas, capítulos, catálogo, búsqueda y reproducción.
+// Un solo archivo ESM, sin DOM ni dependencias, para QuickJS.
 
 const BASE = "https://animeflv.com.mx";
 const LOGO_IMAGE = {
   type: "Image", url: "https://animeflv.com.mx/wp-content/themes/animeflv/assets/img/logo.png",
-  alt: "AnimeFLV", fit: "contain", height: 40,
+  alt: "AnimeFLV", fit: "contain", height: 48,
   fallback: { type: "Text", text: "AnimeFLV", style: "h3" },
 };
 const SHADE_TOP = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABQAAAABACAYAAABFhNo8AAACC0lEQVR42u3DvQoIAACF0c9fRJIkSUlKSkkppZRSSillUMqgDMqgDAZlMBgMBoPBYDAYDAaLF/QcbufUqfqrqqqqqs7uj6qqqqo6u9+qqqqq6ux+qaqqqqqz+6mqqqqqzu6Hqqqqqjq776qqqqrq7L6pqqqqqrP7qqqqqqrO7ouqqqqqOrvPqqqqqursPqmqqqqqs/uoqqqqqs7ug6qqqqo6u/eqqqqq6uzeqaqqqqqze6uqqqqqzu6Nqqqqqjq716qqqqrq7F6pqqqqqrN7qaqqqqrO7oWqqqqqOrvnqqqqqursnqmqqqqqs3uqqqqqqs7uiaqqqqo6u8eqqqqq6uweqaqqqqqze6iqqqqqzu6Bqqqqqjq7+6qqqqrq7O6pqqqqqrO7q6qqqqrO7o6qqqqqOrvbqqqqqursbqmqqqqqs7upqqqqqs7uhqqqqqo6u+uqqqqq6uyuqaqqqqqzu6qqqqqqzu6Kqqqqqjq7y6qqqqrq7C6pqqqqqrO7qKqqqqrO7oKqqqqqOrvzqqqqqurszqmqqqqqszurqqqqqs7ujKqqqqo6u9Oqqqqq6uxOqaqqqqqzO6mqqqqqzu6Eqqqqqjq746qqqqrq7I6pqqqqqrM7qqqqqqrO7oiqqqqqOrvDqqqqqursDqmqqqqqszuoqqqqqs7ugKqqqqo6GwAAAAAAAAAAAPjv/AM0Jbo47/CycQAAAABJRU5ErkJggg==";
 const SHADE_BOTTOM = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABQAAAABACAYAAABFhNo8AAACbklEQVR42u3YkVaEAQCE0ZUg+SVIkiBJgiQJkiBZCZIkSJIgSYIkCVaSIEmClSRIgiQJkiRIkiBJgqDOvMacO+fceYhvNAzDCAAAAADolJsBAAAAADolAM4CAAAAAJ0SAM3MzMzMzMzMzKx0CYBzAAAAAECnBMB5AAAAAKBTAuACAAAAANApAXARAAAAAOiUALgEAAAAAHRKAFwGAAAAADolAK4AAAAAAJ0SAFcBAAAAgE4JgGsAAAAAQKcEwHUAAAAAoFMC4AYAAAAA0CkBcBMAAAAA6JQAuAUAAAAAdEoAHAMAAAAAnRIAtwEAAACATgmAOwAAAABApwTAXQAAAACgUwLgHgAAAADQKQFwHwAAAADolAB4AAAAAAB0SgA8BAAAAAA6JQAeAQAAAACdEgCPAQAAAIBOCYAnAAAAAECnBMBTAAAAAKBTAuAZAAAAANApAfAcAAAAAOiUADgBAAAAADolAF4AAAAAAJ0SAC8BAAAAgE4JgFcAAAAAQKcEwGsAAAAAoFMC4A0AAAAA0CkBcAoAAAAAdEoAvAUAAAAAOiUA3gEAAAAAnRIA7wEAAACATgmADwAAAABApwTARwAAAACgUwLgEwAAAADQKQHwGQAAAADolAD4AgAAAAB0SgB8BQAAAAA6JQC+AQAAAACdEgDfAQAAAIBOCYAfAAAAAECnBMBPAAAAAKBTAuAXAAAAANApAfAbAAAAAOiUAPgDAAAAAHRKAPwFAAAAADolAP4BAAAAAJ0EQAAAAAAQAAEAAAAAARAAAAAAEAABAAAAAAEQAAAAABAAAQAAAAABEAAAAAAEQAAAAACgyT/ZkWCZj69QswAAAABJRU5ErkJggg==";
+
+const GENRES = [
+  ["accion", "Acción"], ["artes-marciales", "Artes Marciales"], ["aventura", "Aventura"],
+  ["ciencia-ficcion", "Ciencia Ficción"], ["comedia", "Comedia"], ["deportes", "Deportes"],
+  ["drama", "Drama"], ["escolares", "Escolares"], ["fantasia", "Fantasía"], ["historico", "Histórico"],
+  ["isekai", "Isekai"], ["mecha", "Mecha"], ["misterio", "Misterio"], ["psicologico", "Psicológico"],
+  ["recuentos-de-la-vida", "Recuentos de la Vida"], ["romance", "Romance"], ["seinen", "Seinen"],
+  ["shounen", "Shounen"], ["sobrenatural", "Sobrenatural"], ["terror", "Terror"],
+];
 
 function log(...args) {
   try { kino.log(...args); } catch { /* no-op */ }
@@ -42,8 +51,8 @@ function listChunk(html, cls) {
   return m ? m[0] : "";
 }
 
-function extractEpisodesArray(html) {
-  const m = /var\s+episodes\s*=\s*/i.exec(html);
+function extractArray(html, name) {
+  const m = new RegExp("var\\s+" + name + "\\s*=", "i").exec(html);
   if (!m) return null;
   let i = m.index + m[0].length;
   while (i < html.length && " \t\n\r".includes(html[i])) i++;
@@ -143,7 +152,7 @@ async function frontPage() {
   }
   const rows = [];
   if (episodios.length) rows.push({ id: "episodios", title: "Últimos episodios", genre: "anime", items: episodios });
-  if (animes.length) rows.push({ id: "animes", title: "Últimos animes agregados", genre: "anime", items: animes });
+  if (animes.length) rows.push({ id: "animes", title: "Últimos animes agregados", genre: "anime", ref: "todos", items: animes });
   const featured = animes.slice(0, 6);
   if (!rows.length) throw kino.error("unavailable", "animeflv no devolvió filas");
   return { rows, featured };
@@ -151,6 +160,57 @@ async function frontPage() {
 
 export async function home() {
   return (await frontPage()).rows;
+}
+
+async function listPage(params, page) {
+  const url = params ? BASE + "/browse/?" + params + "&page=" + page : BASE + "/browse/?page=" + page;
+  let html;
+  try { html = await getHtml(url); }
+  catch (e) { throw kino.error("unavailable", "animeflv no respondio: " + (e && e.message ? e.message : String(e))); }
+  const items = parseAnimes(html);
+  // En la ultima pagina el enlace "siguiente" sigue ahi, pero apunta a "#".
+  const links = listChunk(html, "pagination").match(/<a\b[^>]*>/gi) || [];
+  const more = links.some((a) => /\brel="next"/i.test(a) && /\bhref="[^"]*page=/i.test(a));
+  return { items, more };
+}
+
+function paramsOf(ref) {
+  if (ref === "todos") return "";
+  if (ref === "emision") return "status%5B%5D=1";
+  if (ref === "peliculas") return "type%5B%5D=movie";
+  if (ref === "ova") return "type%5B%5D=ova";
+  const genre = GENRES.find(([slug]) => ref === "genero-" + slug);
+  return genre ? "genre=" + genre[0] : null;
+}
+
+export async function categories() {
+  return [
+    { id: "todos", title: "Todos los animes", ref: "todos" },
+    { id: "emision", title: "En emisión", ref: "emision" },
+    { id: "peliculas", title: "Películas", ref: "peliculas" },
+    { id: "ova", title: "OVA", ref: "ova" },
+    ...GENRES.map(([slug, title]) => ({ id: "genero-" + slug, title, ref: "genero-" + slug })),
+  ];
+}
+
+export async function browse(ref, cursor) {
+  const params = paramsOf(ref);
+  if (params === null) throw kino.error("not_found", "ref desconocido: " + ref);
+  const page = Number(cursor) || 1;
+  const { items, more } = await listPage(params, page);
+  return { items, next: more ? String(page + 1) : undefined };
+}
+
+export async function search(query) {
+  const q = String(query.q || query.originalTitle || "").trim();
+  if (!q) return [];
+  const page = Number(query.cursor) || 1;
+  const { items, more } = await listPage("q=" + encodeURIComponent(q), page);
+  const original = String(query.originalTitle || "").trim();
+  if (!items.length && page === 1 && original && original !== q) {
+    return { items: (await listPage("q=" + encodeURIComponent(original), 1)).items };
+  }
+  return { items, next: more ? String(page + 1) : undefined };
 }
 
 function heroOf(item) {
@@ -187,7 +247,7 @@ export async function episodes(ref) {
     const imgM = /<img[^>]*src="([^"]*\/wp-content\/uploads\/[^"]*)"/i.exec(rest);
     if (imgM) poster = imgM[1];
   }
-  const arr = extractEpisodesArray(html);
+  const arr = extractArray(html, "episodes");
   const eps = [];
   if (arr) {
     for (const e of arr) {
@@ -204,8 +264,115 @@ export async function episodes(ref) {
   return { series: { id: slug, title, overview: overview || undefined, poster: poster || undefined }, episodes: eps };
 }
 
+const VIDEO_REQUEST = "^[^?#]+(\\.m3u8|\\.mpd|\\.mp4|/master\\.txt)|/get_video\\?";
+const MAX_CAPTURES = 3;
+const ADMITTED_HOSTS = ["www.mp4upload.com", "voe.sx"];
+
+function hostOf(url) {
+  try { return new URL(url).host; } catch { return ""; }
+}
+
+function mimeOf(url) {
+  const path = url.split(/[?#]/)[0];
+  if (/\.m3u8$|\/master\.txt$/i.test(path)) return "application/vnd.apple.mpegurl";
+  if (/\.mpd$/i.test(path)) return "application/dash+xml";
+  return /\.webm$/i.test(path) ? "video/webm" : "video/mp4";
+}
+
+const DELETED = /no longer available|has been deleted|can't find the (?:file|video)/i;
+
+async function assertAlive(url) {
+  let r;
+  try { r = await kino.fetch(url, { timeoutMs: 5000 }); }
+  catch { return; }
+  if (r.status === 404 || r.status === 410) throw kino.error("not_found", "archivo borrado");
+  const text = await r.text().catch(() => "");
+  if (DELETED.test(text)) throw kino.error("not_found", "archivo borrado");
+}
+
+async function resolveMp4upload(url) {
+  let r;
+  try { r = await kino.fetch(url, { timeoutMs: 8000 }); }
+  catch (e) { throw kino.error("unavailable", "mp4upload no respondio: " + (e && e.message ? e.message : String(e))); }
+  if (r.status === 404) throw kino.error("not_found", "video borrado");
+  if (!r.ok) throw kino.error("unavailable", "mp4upload respondio " + r.status);
+  let html;
+  try { html = await r.text(); }
+  catch (e) { throw kino.error("unavailable", "mp4upload no pudo leerse: " + (e && e.message ? e.message : String(e))); }
+  const m = /<video\b[^>]*\bsrc="([^"]*)"/i.exec(html);
+  if (!m) throw kino.error("unavailable", "sin video en mp4upload");
+  return { url: decodeEntities(m[1]), mime: "video/mp4", headers: { Referer: "https://www.mp4upload.com/" } };
+}
+
+async function resolveVoe(url) {
+  await assertAlive(url);
+  const page = await kino.browser.capture(url, { match: VIDEO_REQUEST, timeoutMs: 18000 });
+  const copies = new Map(page.media.map((m) => [m.url, { url: m.url, mime: mimeOf(m.url), headers: m.headers }]));
+  if (!copies.size) throw kino.error("unavailable", "la pagina no pidio video");
+  const [first, ...rest] = [...copies.values()].sort((a, b) => /\/master\.txt/.test(a.url) - /\/master\.txt/.test(b.url));
+  return { ...first, alternatives: rest };
+}
+
+async function resolveServer(url) {
+  const host = hostOf(url);
+  if (host === "www.mp4upload.com") return resolveMp4upload(url);
+  if (host === "voe.sx") return resolveVoe(url);
+  throw kino.error("not_found", "servidor no admitido: " + host);
+}
+
+// Servidores admitidos de la lista `videos` del capitulo.
+function entriesOf(videos) {
+  const entries = [];
+  for (const v of videos) {
+    const url = typeof v?.code === "string" ? v.code : "";
+    const host = hostOf(url);
+    if (ADMITTED_HOSTS.includes(host)) entries.push({ url, host, title: typeof v.title === "string" && v.title ? v.title : host });
+  }
+  return entries;
+}
+
 export async function resolve(ref) {
-  throw kino.error("unavailable", "resolve pendiente: " + ref, { userMessage: "Esta versión del plugin todavía no reproduce video." });
+  const bar = ref.indexOf("|");
+  if (bar !== -1) {
+    return resolveServer(ref.slice(bar + 1));
+  }
+
+  let html;
+  try { html = await getHtml(`${BASE}/ver/${ref}/`); }
+  catch (e) {
+    if (e.status === 404) throw kino.error("not_found", "capítulo no disponible", { userMessage: "Este capítulo ya no está disponible en AnimeFLV." });
+    throw kino.error("unavailable", e.status ? "animeflv respondio " + e.status : (e.message || String(e)));
+  }
+
+  const videos = extractArray(html, "videos") || [];
+  if (!videos.length) throw kino.error("not_found", "capítulo sin videos", { userMessage: "Este capítulo todavía no tiene video en AnimeFLV." });
+
+  const entries = entriesOf(videos);
+  const latino = (t) => /latino/i.test(t);
+  const rank = (h) => h === "www.mp4upload.com" ? 0 : 1;
+  entries.sort((a, b) => (latino(a.title) ? 1 : 0) - (latino(b.title) ? 1 : 0) || rank(a.host) - rank(b.host));
+
+  let captures = 0;
+  for (const [i, entry] of entries.entries()) {
+    if (entry.host === "voe.sx" && captures >= MAX_CAPTURES) continue;
+    try {
+      const stream = await resolveServer(entry.url);
+      const alternatives = [
+        ...(stream.alternatives || []).map((c) => ({ ...c, label: entry.title })),
+        ...entries.slice(i + 1).map((s) => ({ label: s.title, ref: ref + "|" + s.url })),
+      ].slice(0, 8);
+      return { ...stream, label: entry.title, alternatives };
+    } catch (e) {
+      log(entry.host, "fallo:", e.code, e.message);
+      if (entry.host === "voe.sx") {
+        if (e.code === "browser_unavailable" || e.code === "not_allowed") captures = MAX_CAPTURES;
+        else if (e.code !== "not_found") captures++;
+      }
+    }
+  }
+  throw kino.error("unavailable", "Ningun servidor dio video", {
+    userMessage: "Los servidores disponibles ahora no funcionan. Prueba de nuevo en unos minutos.",
+  });
 }
 
 const PAGE_TTL = 10 * 60 * 1000;
@@ -247,7 +414,7 @@ const FAILED = [
   { type: "ElevatedButton", icon: "refresh", labelText: "Reintentar", onPressed: "retry", alignSelf: "center", autofocus: true },
 ];
 
-const railsOf = (rows) => rows.map(({ id, title, items }) => ({ type: "titleRail", key: "rail-" + id, title, items }));
+const railsOf = (rows) => rows.map(({ id, title, items, ref }) => ({ type: "titleRail", key: "rail-" + id, title, ref, items }));
 
 function pageNodes(page) {
   const cards = (page.featured || []).slice(0, MAX_STARS).map(starCard);
@@ -281,6 +448,7 @@ function immersiveScreen(page, failed, { device, insets }) {
   const tv = device === "tv";
   const top = (insets?.top || 0) + (tv ? 16 : 4);
   const stars = (page?.featured || []).slice(0, MAX_STARS);
+  const searchBtn = { type: "IconButton", icon: "search", labelText: "Buscar en AnimeFLV", onPressed: { go: { search: { q: "" } } } };
   let stage = { type: "SizedBox", height: 160, fill: true };
   if (stars.length) stage = { type: "PageView", key: "destacados", autoPlayMs: 7000, children: stars.map(coverPage) };
   else if (!page && !failed) stage = { type: "Skeleton", shape: "block", height: STAGE_HEIGHT, fill: true };
@@ -290,7 +458,7 @@ function immersiveScreen(page, failed, { device, insets }) {
     body: {
       type: "SingleChildScrollView", key: "cuerpo",
       children: [
-        { type: "Stack", fill: true, children: [stage, { ...LOGO_IMAGE, positioned: { top, left: 16 } }] },
+        { type: "Stack", fill: true, children: [stage, { type: "Row", crossAxisAlignment: "center", positioned: { top, left: 16, right: tv ? 72 : 56 }, children: [{ ...LOGO_IMAGE }, { type: "Spacer", flex: 1 }, searchBtn] }] },
         { type: "Column", fill: true, gap: 24, padding: { start: 16, end: 16, top: 16, bottom: 48 }, children: below },
       ],
     },
@@ -306,6 +474,7 @@ export async function screen({ state, caps, device, insets }) {
       type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false,
       leading: { type: "IconButton", icon: "arrow_back", labelText: "Atrás", onPressed: { go: { close: true } } },
       title: LOGO_IMAGE,
+      actions: [{ type: "IconButton", icon: "search", labelText: "Buscar en AnimeFLV", onPressed: { go: { search: { q: "" } } } }],
     },
     body: { type: "SingleChildScrollView", key: "cuerpo", padding: 16, gap: 24,
       children: state.failed ? FAILED : page ? pageNodes(page) : SKELETON },

@@ -18,16 +18,29 @@
 ## Qué incluye
 
 - **Portada propia** con los últimos episodios y los animes agregados.
+- **Catálogo** con todos los animes, en emisión, películas, OVA y 20 géneros.
+- **Búsqueda** por título.
 - **Fichas de título** con sinopsis, póster y capítulos.
+- **Reproducción** desde MP4Upload y VOE. Byse no se admite (pide captcha).
 - **Pantalla propia** con destacados y filas navegables.
 
 No pide cuenta ni necesita configuración.
 
-## Estado de esta versión
+## Instalación
 
-Esta versión **no reproduce video ni tiene buscador todavía**. Solo muestra la portada, las fichas y los capítulos de AnimeFLV. La reproducción y la búsqueda se añadirán en siguientes partes cuando haya muestras del sitio.
+Necesitas Kino 0.9.96 o superior.
 
-No hay enlaces de instalación para usuarios finales: aún no es instalable para ver anime.
+1. En Kino, abre **Plugins** (en la TV, **Ajustes > Plugins**).
+2. Toca **+** (en la TV, **Agregar**).
+3. Escribe `Fullangel/AnimeFlv_KinoTv` y confirma.
+4. Revisa los permisos y toca **Instalar**.
+
+## Permisos
+
+| Permiso | Para qué se usa |
+| --- | --- |
+| Abrir páginas web ocultas | VOE arma la dirección del video con sus propios scripts, y hay que abrir su página para obtenerla. |
+| Reproducir video desde cualquier servidor | Los servidores cambian con frecuencia el dominio desde el que entregan el video. |
 
 ## Desarrollo
 
