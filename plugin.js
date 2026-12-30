@@ -2,9 +2,10 @@
 // Un solo archivo ESM, sin DOM ni dependencias, para QuickJS.
 
 const BASE = "https://tyanime.net";
+// Sin `aspect` el logo ocupa toda la fila y deja sin ancho a la lupa.
 const LOGO_IMAGE = {
   type: "Image", url: BASE + "/assets/images/logo4.png",
-  alt: "TYanime", fit: "contain", height: 48,
+  alt: "TYanime", aspect: "256:62", fit: "contain", height: 48,
   fallback: { type: "Text", text: "TYanime", style: "h3" },
 };
 const SHADE_TOP = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABQAAAABACAYAAABFhNo8AAACC0lEQVR42u3DvQoIAACF0c9fRJIkSUlKSkkppZRSSillUMqgDMqgDAZlMBgMBoPBYDAYDAaLF/QcbufUqfqrqqqqqs7uj6qqqqo6u9+qqqqq6ux+qaqqqqqz+6mqqqqqzu6Hqqqqqjq776qqqqrq7L6pqqqqqrP7qqqqqqrO7ouqqqqqOrvPqqqqqursPqmqqqqqs/uoqqqqqs7ug6qqqqo6u/eqqqqq6uzeqaqqqqqze6uqqqqqzu6Nqqqqqjq716qqqqrq7F6pqqqqqrN7qaqqqqrO7oWqqqqqOrvnqqqqqursnqmqqqqqs3uqqqqqqs7uiaqqqqo6u8eqqqqq6uweqaqqqqqze6iqqqqqzu6Bqqqqqjq7+6qqqqrq7O6pqqqqqrO7q6qqqqrO7o6qqqqqOrvbqqqqqursbqmqqqqqs7upqqqqqs7uhqqqqqo6u+uqqqqq6uyuqaqqqqqzu6qqqqqqzu6Kqqqqqjq7y6qqqqrq7C6pqqqqqrO7qKqqqqrO7oKqqqqqOrvzqqqqqurszqmqqqqqszurqqqqqs7ujKqqqqo6u9Oqqqqq6uxOqaqqqqqzO6mqqqqqzu6Eqqqqqjq746qqqqrq7I6pqqqqqrM7qqqqqqrO7oiqqqqqOrvDqqqqqursDqmqqqqqszuoqqqqqs7ugKqqqqo6GwAAAAAAAAAAAPjv/AM0Jbo47/CycQAAAABJRU5ErkJggg==";
@@ -648,11 +649,7 @@ function immersiveScreen(page, failed, { device, insets }) {
   const tv = device === "tv";
   const top = (insets?.top || 0) + (tv ? 16 : 4);
   const stars = (page?.featured || []).slice(0, MAX_STARS);
-  // Sin barra de Kino el icono se pinta oscuro y se pierde sobre la portada: el círculo le da fondo y contraste.
-  const searchBtn = {
-    type: "Stack", background: "primary", borderRadius: "full",
-    children: [{ type: "IconButton", icon: "search", labelText: "Buscar en TYanime", onPressed: { go: { search: { q: "" } } } }],
-  };
+  const searchBtn = { type: "IconButton", icon: "search", labelText: "Buscar en TYanime", onPressed: { go: { search: { q: "" } } } };
   let stage = { type: "SizedBox", height: 160, fill: true };
   if (stars.length) stage = { type: "PageView", key: "destacados", autoPlayMs: 7000, children: stars.map((s) => coverPage(s, device)) };
   else if (!page && !failed) stage = { type: "Skeleton", shape: "block", height: STAGE_HEIGHT, fill: true };
