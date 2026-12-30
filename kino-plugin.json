@@ -1,7 +1,7 @@
 {
   "id": "animeflv",
   "name": "TYanime",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "apiVersion": 37,
   "entry": "plugin.js",
   "description": "TYanime (tyanime.net) dentro de Kino: portada propia, fichas, capítulos, catálogo con géneros, búsqueda y varios servidores con su calidad. No pide cuenta. Plugin no oficial.",
@@ -14,7 +14,7 @@
     "*.mp4upload.com", "www.yourupload.com", "vidcache.net", "*.vidcache.net",
     "ok.ru", "sendvid.com", "*.sendvid.com",
     "g.api.mega.co.nz", "*.userstorage.mega.co.nz",
-    "uqload.vc", "uqload.cx", "streamtape.com", "playnixes.com", "habetar.com"
+    "uqload.vc", "uqload.cx", "playnixes.com", "habetar.com"
   ],
   "browser": true,
   "streamHosts": "any",

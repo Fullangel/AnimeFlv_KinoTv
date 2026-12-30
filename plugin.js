@@ -279,7 +279,7 @@ export async function episodes(ref) {
   return { series: { id: slug.split("/")[0], title, overview: overview || undefined, poster: poster || undefined }, episodes: eps };
 }
 
-const VIDEO_REQUEST = "^[^?#]+(\\.m3u8|\\.mpd|\\.mp4|/master\\.txt)|/get_video\\?";
+const VIDEO_REQUEST = "^[^?#]+(\\.m3u8|\\.mpd|\\.mp4|/master\\.txt)";
 const MAX_CAPTURES = 3;
 // OK.ru firma sus enlaces para el navegador que abrió la página: se lee y se reproduce con el mismo.
 const BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -447,12 +447,12 @@ async function assertAlive(url) {
   if (r.status === 404 || r.status === 410 || deleted) throw kino.error("not_found", "archivo borrado");
 }
 
-async function captureStream(url, match = VIDEO_REQUEST) {
+async function captureStream(url) {
   await assertAlive(url);
   const host = hostOf(url);
   const started = Date.now();
   let page;
-  try { page = await kino.browser.capture(url, { match, timeoutMs: 18000 }); }
+  try { page = await kino.browser.capture(url, { match: VIDEO_REQUEST, timeoutMs: 18000 }); }
   catch (e) {
     log(host, "captura fallo:", e.code || "", e.message, (Date.now() - started) + " ms");
     throw e;
@@ -466,7 +466,7 @@ async function captureStream(url, match = VIDEO_REQUEST) {
   return { ...first, alternatives: rest };
 }
 
-// De mejor a peor. Fuera de la lista: Byse y DoodStream (verificación que Kino no pasa), Mail.ru y Drive.
+// De mejor a peor. Fuera de la lista: Byse, DoodStream y Streamtape (verificación que Kino no pasa), Mail.ru y Drive.
 const SERVERS = [
   { host: "www.mp4upload.com", name: "MP4Upload", way: "direct", open: (url) => fileStream(url, /<video\b[^>]*\bsrc="(https:[^"]+)"/i, "https://www.mp4upload.com/") },
   { host: "www.yourupload.com", name: "YourUpload", way: "direct", open: (url) => fileStream(url, /\bfile:\s*'(https:[^']+)'/i, "https://www.yourupload.com/") },
@@ -475,8 +475,6 @@ const SERVERS = [
   { host: "mega.nz", name: "MEGA", way: "mega", open: megaStream },
   { host: "playnixes.com", name: "Playnixes", way: "capture", open: (url) => captureStream(url) },
   { host: "habetar.com", name: "Habetar", way: "capture", open: (url) => captureStream(url) },
-  // La propia página de Streamtape termina en ".mp4": solo vale la petición del video.
-  { host: "streamtape.com", name: "Streamtape", way: "capture", open: (url) => captureStream(url, "/get_video\\?") },
   // Uqload va al final: en la app abrió la página, pero falló la conexión con su servidor de video (causa sin conocer).
   { host: "uqload.vc", name: "Uqload", way: "capture", open: (url) => captureStream(url) },
   { host: "uqload.cx", name: "Uqload", way: "capture", open: (url) => captureStream(url) },
