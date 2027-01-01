@@ -31,8 +31,8 @@ function fakeKino(pages = {}, { storage = new Map(), tmdb, capture, idioma, prog
       const answer = pages[url];
       if (answer === undefined) throw kinoError("network", "caido");
       if (answer instanceof Error) throw answer;
-      const status = typeof answer === "number" ? answer : 200;
-      return { ok: status < 400, status, text: () => (status < 400 ? answer : "") };
+      const { status, body } = typeof answer === "object" ? answer : typeof answer === "number" ? { status: answer, body: "" } : { status: 200, body: answer };
+      return { ok: status < 400, status, text: () => body };
     },
     browser: { capture: capture || (async () => { throw kinoError("browser_unavailable", "sin navegador"); }) },
     ...(tmdb ? { tmdb } : {}),
@@ -206,7 +206,9 @@ test("cuando no hay video el aviso dice el motivo", async () => {
   const habetar = "https://habetar.com/e/x";
   const cases = [
     [withVideo("https://otro.com/x"), /no puede reproducir/], [{ ...withVideo(habetar), "https://w/1": 500 }, /no respondieron/],
-    [{ ...withVideo(habetar), [habetar]: 404 }, /borrado/], [{ ...withVideo(habetar), [habetar]: "ok" }, /navegador oculto/],
+    [{ ...withVideo(habetar), [habetar]: 404 }, /borrado/],
+    [{ [BASE + "/episodio/51/ao-no-hako-1"]: { status: 500, body: "Attempt to read property player_url on null" } }, /todavía no tiene el video de este capítulo/],
+    [{ [BASE + "/episodio/51/ao-no-hako-1"]: 500 }, /fuera de servicio/], [{ ...withVideo(habetar), [habetar]: "ok" }, /navegador oculto/],
   ];
   for (const [pages, phrase] of cases) {
     fakeKino(pages);

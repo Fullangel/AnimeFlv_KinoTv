@@ -45,6 +45,7 @@ const NOTICES = {
   gone: ["not_found", "Este contenido ya no está disponible."],
   noChapters: ["not_found", "Este anime todavía no tiene capítulos disponibles."],
   noVideo: ["not_found", "Este título todavía no tiene video."],
+  missing: ["not_found", "El sitio de anime todavía no tiene el video de este capítulo. Prueba con otro capítulo o con otro idioma."],
   deleted: ["not_found", "El video fue borrado de los servidores. Prueba con otro título o vuelve más adelante."],
   unsupported: ["unavailable", "Este video solo está en servidores que el plugin no puede reproducir."],
   browser: ["unavailable", "Para reproducir este video hace falta el navegador oculto. Revisa los permisos del plugin en Ajustes."],
@@ -91,8 +92,14 @@ const guarded = (run) => async (...args) => {
 // Kino corta cada llamada a los 20 s y la búsqueda a los 15 s.
 async function getHtml(url, timeoutMs = 12000) {
   const r = await kino.fetch(url, { timeoutMs });
-  if (!r.ok) throw statusFailure(r.status);
+  if (!r.ok) throw lacksVideo(r) ? failure("missing", "capítulo sin video en el sitio: " + url.slice(BASE.length)) : statusFailure(r.status);
   return r.text();
+}
+
+// Un capítulo anunciado sin video hace fallar la página del sitio (500), que nombra el dato que le falta.
+function lacksVideo(r) {
+  if (r.status !== 500) return false;
+  try { return r.text().includes("player_url"); } catch { return false; }
 }
 
 function decodeEntities(text) {
