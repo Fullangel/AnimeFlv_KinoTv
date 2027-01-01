@@ -1625,14 +1625,17 @@ const cardKey = (tab, row, item) => `${tab}-${row.id.replace(":", "-")}-${item.i
 
 function cardRow(tab, row, tv) {
   const side = tv ? 48 : 16;
-  const card = WIDE_ROWS.includes(row.id) ? wideCard : row.id.startsWith(TOP_REF) ? topCard : posterCard;
+  const top = row.id.startsWith(TOP_REF);
+  const card = WIDE_ROWS.includes(row.id) ? wideCard : top ? topCard : posterCard;
+  // En la TV la tarjeta del top es más alta que las demás: con margen, el título de la fila sale cortado al enfocarla.
+  const edge = tv && top ? 0 : 4;
   const cards = row.items.map((item, i) => card(item, cardKey(tab, row, item), tv, i));
-  if (row.ref) cards.push(moreCard(row.ref, row.title, `${tab}-${row.id.replace(":", "-")}-mas`));
+  if (row.ref) cards.push(moreCard(row.ref, row.title.replace("Top 10", "Top"), `${tab}-${row.id.replace(":", "-")}-mas`));
   return {
     type: "Column", fill: true, gap: 4,
     children: [
       { type: "Text", text: row.title, style: tv ? "label" : "h5", bold: true, margin: { start: side } },
-      { type: "SingleChildScrollView", key: `${tab}-${row.id.replace(":", "-")}`, direction: "horizontal", children: [{ type: "Row", gap: 12, padding: { start: side, end: side, top: 4, bottom: 4 }, children: cards }] },
+      { type: "SingleChildScrollView", key: `${tab}-${row.id.replace(":", "-")}`, direction: "horizontal", children: [{ type: "Row", gap: 12, padding: { start: side, end: side, top: edge, bottom: edge }, children: cards }] },
     ],
   };
 }
