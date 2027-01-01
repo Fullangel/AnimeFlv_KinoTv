@@ -587,9 +587,21 @@ export const episodes = guarded(async (ref) => {
 // Kino la llama al abrir una película; una serie ya trae su ficha en `episodes`.
 export const details = guarded(async (ref) => {
   if (!ref.startsWith(MOVIE)) return null;
-  const [{ slug }] = versionsOf(ref);
-  return infoWithArt(await animePage(slug, SITE_WAIT), slug);
+  const versions = versionsOf(ref);
+  const [{ slug }] = versions;
+  const [info, notice] = await Promise.all([animePage(slug, SITE_WAIT).then((html) => infoWithArt(html, slug)), languageNotice(ref, versions)]);
+  return notice ? { ...info, overview: [notice, info.overview].filter(Boolean).join("\n\n") } : info;
 });
+
+// Si se sabe que el idioma de la ficha no tiene video, se dice aquí cuál va a sonar y así reproducir no da error.
+async function languageNotice(ref, [wanted, ...others]) {
+  if (!NO_VIDEO.has(wanted.id)) return "";
+  const said = SAID[wanted.code || codeOfSlug(wanted.slug)];
+  const code = others.find((v) => !NO_VIDEO.has(v.id))?.code || ((await findEnglish(wanted, true)) ? "E" : "");
+  if (!code) return `Todavía no hay video en ${said} que se pueda reproducir.`;
+  agreeOn(ref, code);
+  return `Se reproduce en ${SAID[code]}: no hay video en ${said}.`;
+}
 
 // ---------- doblaje al inglés, de anikoto.cz ----------
 const ENGLISH_SITE = "https://anikoto.cz";
@@ -1006,7 +1018,7 @@ async function movieCopies(ref) {
   return good;
 }
 
-// Nunca se cambia de idioma sin avisar: la primera vez se dice cuál hay y solo al volver a tocar se reproduce.
+// Nunca se cambia de idioma sin avisar: lo dice la ficha o, si el fallo es del momento, un aviso antes de volver a tocar.
 const SWITCH_KEY = "otroidioma";
 const SWITCH_TTL = 6 * 60 * 60 * 1000;
 
@@ -1017,8 +1029,13 @@ function agreedCode(ref) {
   } catch { return ""; /* sin aviso anterior */ }
 }
 
+function agreeOn(ref, code) {
+  try { kino.storage.set(SWITCH_KEY, JSON.stringify({ ref, code, at: Date.now() })); }
+  catch (e) { log("idioma sin guardar:", e.code || "", e.message); }
+}
+
 function otherLanguage(ref, wanted, code) {
-  kino.storage.set(SWITCH_KEY, JSON.stringify({ ref, code, at: Date.now() }));
+  agreeOn(ref, code);
   return kino.error("not_found", `película sin video en ${wanted}; hay en ${code}`, {
     userMessage: `Esta película no tiene video disponible en ${SAID[wanted]}. Vuelve a tocar Reproducir para verla en ${SAID[code]}.`,
   });

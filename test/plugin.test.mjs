@@ -337,6 +337,28 @@ test("un doblaje sin video no se anuncia ni se abre de primero", async () => {
   assert.deepEqual((await plugin.browse("espanol")).items.map((i) => i.id), ["2546"]);
 });
 
+test("la ficha de una pelicula dice en que idioma suena si falta el suyo, y se reproduce a la primera", async () => {
+  // El castellano de Damnation no tiene video y el japonés sí.
+  const capture = async (url) => ({ finalUrl: url, media: [{ url: "https://cdn.x/c.m3u8", headers: {} }] });
+  const damnation = "5048/resident-evil-damnation-castellano";
+  fakeKino({}, {});
+  const [main] = (await load()).animes.get(5048).versions;
+  const japanese = "habetar.com/e/jp";
+  fakeKino({
+    [`${BASE}/anime/${damnation}`]: animePage([]), [`${BASE}/anime/${main.slug}`]: animePage([1]),
+    [BASE + "/episodio/51/ao-no-hako-1"]: player("https://w/1"), "https://w/1": wrapper("https://" + japanese), ["https://" + japanese]: "ok",
+  }, { capture });
+  const plugin = await load();
+  const { overview } = await plugin.details("pelicula/" + damnation);
+  assert.match(overview, /^Se reproduce en japonés: no hay video en español castellano\.\n\nUna historia\./);
+  assert.equal((await plugin.resolve("pelicula/" + damnation)).label, "Japonés · Habetar");
+  fakeKino({ [`${BASE}/anime/3344/ponyo-latino`]: animePage([1]) });
+  const ponyo = (await load());
+  const others = ponyo.animes.get(3344)?.versions.filter((v) => v.id !== 3344) || [];
+  const phrase = others.length ? /^Se reproduce en / : /^Todavía no hay video en español latino/;
+  assert.match((await ponyo.details("pelicula/3344/ponyo-latino")).overview, phrase);
+});
+
 test("una serie doblada sin capitulos abre otro idioma y lo dice", async () => {
   fakeKino({ ...NARUTO, [BASE + "/anime/2546/naruto-latino"]: animePage([]) });
   const { series, episodes, seasons } = await (await load()).episodes("2546/naruto-latino");
