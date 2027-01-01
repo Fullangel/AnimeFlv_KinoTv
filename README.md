@@ -19,6 +19,7 @@
 
 - **Un anime, todos sus idiomas:** cuando el sitio lo tiene en japonés con subtítulos y doblado al español (latino o castellano), sale una sola vez y el idioma se elige en su ficha. En las películas, el otro idioma aparece en la lista de servidores; si el idioma pedido no tiene video, el plugin avisa antes de reproducir otro, también en los capítulos de una serie.
 - **Sin huecos:** si al sitio le falta el video de un capítulo, se reproduce el mismo capítulo en otro idioma, y la lista lo dice antes de tocarlo. Una película que solo está en otro idioma lo avisa antes de abrirse.
+- **Más servidores, de otros sitios:** cada capítulo se busca también en anime-jl.net y animegratis.net, en el idioma elegido, y se reproduce la copia de mayor resolución que responda. Si tyanime.net no tiene el doblaje latino o castellano y anime-jl.net sí, aparece en el selector de idiomas.
 - **Doblaje al inglés**, de Anikoto, cuando el título lo tiene: aparece en el mismo selector, con los subtítulos disponibles (primero en español) y los tiempos para saltar la intro. Si el doblaje no trae español, se toma de la versión japonesa del mismo servidor cuando los tiempos calzan.
 - **Portada propia** con destacados y pestañas: Inicio, Top 10, En español, Películas y En emisión.
 - **Top 10** en tendencia, mejor valorados, películas y por género (acción, romance, comedia, fantasía, terror y ciencia ficción), según [AniList](https://anilist.co/). Solo salen títulos que están en el catálogo.
@@ -52,7 +53,7 @@ Si tenías una versión anterior a la 1.0.0, desinstálala primero: el plugin ca
 
 ## Permisos
 
-Para mostrar la nota, los géneros y las recomendaciones, el plugin le envía a AniList el nombre del anime cuya ficha abres y el de los últimos que viste en Nakama, sin ningún dato tuyo.
+Para buscar más servidores, el plugin consulta en anime-jl.net y animegratis.net el nombre del anime que abres. Para mostrar la nota, los géneros y las recomendaciones, el plugin le envía a AniList el nombre del anime cuya ficha abres y el de los últimos que viste en Nakama, sin ningún dato tuyo.
 
 | Permiso | Para qué se usa |
 | --- | --- |
@@ -69,20 +70,21 @@ Para mostrar la nota, los géneros y las recomendaciones, el plugin le envía a 
 | --- | --- |
 | MP4Upload, YourUpload, OK.ru, Sendvid | Primera opción |
 | MEGA | Automático, cuando ninguno de los anteriores funciona; no aparece en la lista de servidores |
-| Playnixes, Uqload | Alternativas |
+| Playnixes, UPNShare, Byse, Uqload | Alternativas; algunas tardan entre 10 y 25 segundos en empezar |
 | MegaPlay | Doblaje al inglés |
 
 ## Problemas conocidos
 
 - Algunos títulos no tienen un servidor compatible, o su video fue borrado del servidor.
-- No se admiten los servidores que piden un captcha o una verificación del navegador (Byse, DoodStream y Streamtape).
+- No se admiten los servidores que piden un captcha o una verificación del navegador (DoodStream, Streamtape y Netu).
 - MEGA limita la descarga gratuita por conexión y no permite cambiar de servidor durante el video.
 - Uqload puede fallar al conectar con su servidor de video.
 - De muchos animes el sitio solo tiene una versión, y el doblaje puede tener menos episodios que el japonés.
 - El inglés tarda unos 10 segundos en empezar, y solo se ofrece si el título se llama igual en los dos sitios.
 - Kino llama «temporadas» a la lista de idiomas de la ficha.
 - Algunos animes se anuncian en el sitio antes de tener capítulos.
-- Un cambio en tyanime.net o en anikoto.cz puede dejar de mostrar contenido hasta que se actualice el plugin.
+- Los servidores de otros sitios solo se ofrecen si el anime se llama igual en ellos.
+- Un cambio en tyanime.net, anime-jl.net, animegratis.net o anikoto.cz puede dejar de mostrar contenido hasta que se actualice el plugin.
 
 Si algo falla, [abre un issue](https://github.com/Fullangel/TYAnime_KinoTv/issues) con el título y el capítulo, tu versión de Kino, el dispositivo y el registro de errores del plugin.
 

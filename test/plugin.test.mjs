@@ -794,3 +794,53 @@ test("un titulo con capitulos se comprueba una sola vez", async () => {
   await (await load()).home();
   assert.equal(requests.filter((r) => r.url.endsWith("/anime/11/otra")).length, 1);
 });
+
+// Más servidores: anime-jl.net y animegratis.net.
+const JL = "https://www.anime-jl.net";
+const jlCard = (id, title, type = "Anime") => `<article class='Anime alt B'> <a href='${JL}/anime/${id}/x-${id}'><span class='Type' style="c">${type}</span>
+  <h3 class='Title'>${title}</h3></a><div class='Title'><strong>${title}</strong></div></article>`;
+const jlVideo = (...urls) => urls.map((u, i) => `video[${i}] = '<iframe src="${u}" frameborder="0"></iframe>';`).join("\n");
+const gratisPage = (groups) => `<script id="player-ui-data" type="application/json">${JSON.stringify({ defaultLang: "ja", groups })}</script>`;
+const inGroup = (...urls) => [{ key: "a", name: "X", players: urls.map((url) => ({ url, label: "" })) }];
+const UPN = "https://animeav1.uns.bio/#abc";
+const upnAsk = (file) => `https://animeav1.uns.bio/api/public/resolve?file1=${file}&host=animeav1.uns.bio`;
+const captureAny = async (url) => ({ finalUrl: url, media: [{ url: "https://cdn.example/master.m3u8", headers: {} }] });
+
+test("si tyanime no tiene el capitulo, suena en el mismo idioma con los servidores de otro sitio", async () => {
+  const pages = { ...NARUTO, [BASE + "/episodio/51/ao-no-hako-1"]: LOST, [upnAsk("abc")]: "{}",
+    "https://animegratis.net/anime/naruto/episodio-1": gratisPage({ ja: inGroup("https://voe.sx/e/1", UPN), lat: inGroup("https://byselapuix.com/e/latino") }) };
+  const opened = [];
+  fakeKino(pages, { capture: async (url) => { opened.push(url); return captureAny(url); } });
+  const stream = await (await load()).resolve("51/ao-no-hako-1@2037");
+  assert.equal(stream.label, "UPNShare");
+  assert.deepEqual(opened, [UPN]);
+  // Un archivo retirado se sabe antes de abrir el navegador.
+  fakeKino({ ...pages, [upnAsk("abc")]: 404 }, { capture: async () => assert.fail("no debe abrir la página") });
+  await assert.rejects((await load()).resolve("51/ao-no-hako-1@2037"));
+});
+
+test("un idioma que solo tiene anime-jl.net se ofrece en la ficha, se reproduce y se anota aparte", async () => {
+  const progress = new Map();
+  const ficha = JL + "/anime/7/x-7";
+  const pages = { [BASE + "/anime/99001/nuevo-2nd-season"]: animePage([1, 2]), [BASE + "/anime/99001/nuevo-2nd-season?"]: 404,
+    [`${JL}/animes?q=nuevo`]: jlCard(7, "Nuevo Temporada 2 Español Latino") + jlCard(8, "Nuevo Latino") + jlCard(9, "Nuevo Temporada 2 Castellano") + jlCard(10, "Nuevo Temporada 2 Castellano") + jlCard(11, "Nuevo Temporada 2 Latino", "Pelicula"),
+    [ficha]: 'var episodes = [[2,"episodio-2","a.jpg",""],[1,"episodio-1","b.jpg",""],];',
+    [ficha + "/episodio-2"]: jlVideo("https://hglink.to/e/1", "https://bysezoxexe.com/e/2") };
+  fakeKino(pages, { capture: captureAny, progress });
+  const plugin = await load();
+  const { seasons } = await plugin.episodes("99001/nuevo-2nd-season");
+  assert.deepEqual(seasons.map((s) => s.title), ["Japonés (sub.)", "Español latino"]);
+  const latino = await plugin.episodes(seasons[1].ref);
+  assert.deepEqual(latino.seasons.map((s) => Boolean(s.current)), [false, true]);
+  assert.deepEqual(latino.episodes.map((e) => e.number), [1, 2]);
+  const stream = await plugin.resolve(latino.episodes[1].ref);
+  assert.equal(stream.label, "Latino · Byse");
+  assert.equal(progress.get("99001-L").resume.episode, 2);
+  await plugin.playerEvent({ type: "ended" }, { ref: latino.episodes[0].ref, kind: "episode", positionMs: 9, durationMs: 10 });
+  assert.match(progress.get("99001-L").label, /ep\. 2/);
+});
+
+test("los otros sitios caidos no impiden reproducir lo de tyanime", async () => {
+  fakeKino({ ...NARUTO, ...PLAYED }, { capture: captureX });
+  assert.ok((await (await load()).resolve("51/ao-no-hako-1@2037")).url);
+});

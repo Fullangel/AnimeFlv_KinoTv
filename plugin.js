@@ -220,6 +220,8 @@ const NO_VIDEO = new Set([413, 2671, 2796, 3002, 3176, 3344, 3348, 3350, 3688, 3
 const NO_CHAPTER = new Set([45180, 47523, 48113, 48119, 48120, 48122, 49054, 50577, 50617, 50637, 50645, 50654, 50667, 51221, 51222, 51223, 51224, 51225, 51226, 51227, 51228, 51229, 51230, 51233, 51237, 51238, 51239, 51240, 51243, 51245, 51246, 51248, 51249, 54320, 54380, 54412, 54415, 54420, 54431, 54921, 54925, 54931, 54937, 54942, 54943, 54954, 54957, 54961, 55685, 56396, 56397, 56398, 56400, 56401, 56404, 56650, 56665, 56684, 56860, 56870, 58005, 58008, 58009, 58011, 58012, 58013, 58014, 58015, 58016, 58095, 58103, 58104, 58112, 58113, 58114, 58115, 58123, 58140, 58433, 58937, 59000, 59001, 59006, 59015, 59052, 59386, 59387, 59389, 59390, 59391, 59393, 59395, 59397, 59398, 59463, 59590, 59591, 59592, 59594, 59595, 59596, 59597, 59598, 59599, 59600, 59601, 59602, 59603, 59604, 59605, 59606, 59607, 59608, 59610, 59611, 59613, 59614, 59615, 59616, 59617, 59618, 59619, 59620, 59621, 59622, 59623, 59625, 59626, 59627, 59628, 59629, 59630, 59631, 59632, 59633, 59635, 59636, 59637, 59638, 59639, 59640, 59641, 59642, 59643, 59644, 59645, 59646, 59647, 59648, 59649, 59650, 59651, 59652, 59654, 59655, 59656, 59657, 59658, 59659, 59660, 59661, 59662, 59663, 59664, 59665, 59666, 59667, 59668, 59669, 59670, 59671, 61261, 61262, 63662, 63668, 63679, 63680, 63681, 64666, 69861, 69865, 70415, 70421, 70427, 70445, 70523, 75407, 76735, 76738, 76743, 76744, 85891, 88048]);
 const MOVIE = "pelicula/";
 const ENGLISH_REF = /^en:(\d+):(\d+\/[^:|]+)/;
+// Un idioma que solo está en anime-jl.net: "jl:<idioma>:<ficha de tyanime>", y detrás el capítulo.
+const DUB_REF = /^jl:([JLC]):(\d+\/[^:|]+)/;
 
 // Id de cada ficha -> el anime con todas sus versiones; la primera es la principal.
 const animes = new Map();
@@ -239,6 +241,8 @@ for (const line of VERSIONS.split("|")) {
 function readRef(ref) {
   const english = ENGLISH_REF.exec(ref);
   if (english) return { ...readRef(english[2]), tip: english[1] };
+  const dub = DUB_REF.exec(ref);
+  if (dub) return { ...readRef(dub[2]), dub: dub[1] };
   const slug = ref.startsWith(MOVIE) ? ref.slice(MOVIE.length) : ref;
   return { slug, id: Number(slug.split("/")[0]) };
 }
@@ -611,7 +615,11 @@ async function infoWithArt(html, slug, movie) {
   return { ...info, ...more, backdrop };
 }
 
-async function chaptersOf({ slug, id, tip }, wait) {
+async function chaptersOf({ slug, id, tip, dub }, wait) {
+  if (dub) {
+    const [html, numbers] = await Promise.all([animePage(slug, wait), dubChapters({ slug, id }, dub)]);
+    return { html, list: numbers.map((number) => ({ season: 1, number, ref: `jl:${dub}:${slug}:${number}`, title: "Episodio " + number })) };
+  }
   const [html, english] = await Promise.all([animePage(slug, wait), tip && englishChapters(tip)]);
   const list = english ? english.map(({ number }) => ({ season: 1, number, ref: `en:${tip}:${id}/${slug.slice(slug.indexOf("/") + 1)}:${number}`, title: "Episodio " + number })) : episodesIn(html, id);
   if (!list.length) throw failure("noChapters", "la serie " + slug + " no tiene capítulos");
@@ -633,16 +641,22 @@ async function firstWithChapters(wanted, others) {
 // Kino pinta `seasons` como un selector en la ficha: aquí son los idiomas del anime.
 export const episodes = guarded("episodes", async (ref) => {
   const asked = readRef(ref);
-  const [wanted, ...others] = asked.tip ? [asked] : versionsOf(ref);
-  const [[shown, { html, list }], english] = await Promise.all([firstWithChapters(wanted, others), asked.tip ? { tip: asked.tip } : findEnglish(wanted)]);
+  const apart = asked.tip || asked.dub;
+  const [wanted, ...others] = apart ? [asked] : versionsOf(ref);
+  const [[shown, { html, list }], english, dubs] = await Promise.all([
+    firstWithChapters(wanted, others), asked.tip ? { tip: asked.tip } : findEnglish(wanted), dubSheets(wanted, false).catch(() => []),
+  ]);
   const versions = (animes.get(shown.id)?.versions || [{ id: shown.id, slug: shown.slug, code: codeOfSlug(shown.slug) }])
     .filter((v) => v.id === shown.id || (v !== wanted && !NO_VIDEO.has(v.id)))
-    .map((v) => ({ id: String(v.id), ref: v.slug, title: LANGUAGES[v.code], current: !asked.tip && v.id === shown.id }));
+    .map((v) => ({ id: String(v.id), ref: v.slug, title: LANGUAGES[v.code], current: !apart && v.id === shown.id }));
+  versions.push(...missingCodes(shown, dubs).map((code) => ({
+    id: mainOf(shown).id + "-" + code, ref: `jl:${code}:${mainOf(shown).slug}`, title: LANGUAGES[code], current: asked.dub === code,
+  })));
   if (english) {
     const main = mainOf(shown);
     versions.push({ id: main.id + ENGLISH_ID, ref: `en:${english.tip}:${main.slug}`, title: LANGUAGES.E, current: Boolean(asked.tip) });
   }
-  const lacking = asked.tip ? "" : markLacking(list, shown, english);
+  const lacking = apart ? "" : markLacking(list, shown, english);
   const series = await infoWithArt(html, shown.slug, false);
   if (lacking) series.overview = [lacking, series.overview].filter(Boolean).join("\n\n");
   if (shown !== wanted) series.overview = [`Todavía no hay capítulos en ${SAID[wanted.code]}: se muestran en ${SAID[shown.code]}.`, series.overview].filter(Boolean).join("\n\n");
@@ -653,28 +667,36 @@ export const episodes = guarded("episodes", async (ref) => {
 });
 
 // Un capítulo que el sitio anuncia sin video suena en otro idioma: se dice en la lista, antes de tocarlo.
-const LACKING_KEY = "faltan";
+const LACKING_KEY = "faltan2";
+// De los capítulos de NO_CHAPTER, los que otro sitio sí tenía.
+const FOUND_KEY = "hallados";
 const MAX_LACKING = 200;
 const chapterId = (ref) => Number(ref.split("/")[0]);
 
-function readLacking() {
-  try { return new Set(JSON.parse(kino.storage.get(LACKING_KEY))); } catch { return new Set(); /* ninguno anotado */ }
+function readLacking(key = LACKING_KEY) {
+  try { return new Set(JSON.parse(kino.storage.get(key))); } catch { return new Set(); /* ninguno anotado */ }
 }
 
 function noteLacking(ref, lacks) {
-  const ids = readLacking();
   const id = chapterId(ref);
-  if (ids.has(id) === lacks) return;
-  if (lacks) ids.add(id); else ids.delete(id);
-  try { kino.storage.set(LACKING_KEY, JSON.stringify([...ids].slice(-MAX_LACKING))); }
+  noteChapter(LACKING_KEY, id, lacks);
+  if (NO_CHAPTER.has(id)) noteChapter(FOUND_KEY, id, !lacks);
+}
+
+function noteChapter(key, id, add) {
+  const ids = readLacking(key);
+  if (ids.has(id) === add) return;
+  if (add) ids.add(id); else ids.delete(id);
+  try { kino.storage.set(key, JSON.stringify([...ids].slice(-MAX_LACKING))); }
   catch (e) { log("capítulo sin anotar:", e.code || "", e.message); }
 }
 
 function markLacking(list, shown, english) {
   const noted = readLacking();
+  const found = readLacking(FOUND_KEY);
   const code = otherVersions(shown)[0]?.code || (english ? "E" : "");
   const said = SAID[shown.code || codeOfSlug(shown.slug)];
-  const lacking = list.filter(({ ref }) => NO_CHAPTER.has(chapterId(ref)) || noted.has(chapterId(ref)));
+  const lacking = list.filter(({ ref }) => (NO_CHAPTER.has(chapterId(ref)) && !found.has(chapterId(ref))) || noted.has(chapterId(ref)));
   for (const chapter of lacking) {
     chapter.title += code ? ` (en ${SAID[code]})` : " (sin video)";
     chapter.overview = `No hay video en ${said}` + (code ? `: se reproduce en ${SAID[code]}.` : " todavía.");
@@ -723,6 +745,8 @@ const TRACKS = { Spanish: "es", English: "en", Portuguese: "pt", French: "fr", I
 const codeOfSlug = (slug) => (/-latino\b/.test(slug) ? "L" : /-castellano\b/.test(slug) ? "C" : /-ingles\b/.test(slug) ? "I" : "J");
 // Las fichas dobladas de un anime comparten la versión inglesa de la original.
 const mainOf = ({ id, slug }) => animes.get(id)?.versions[0] || { id, slug };
+// "2037/naruto-latino" -> "naruto": el nombre de la ficha principal, sin su id ni el idioma.
+const plainSlug = (sheet) => mainOf(sheet).slug.replace(/^\d+\//, "").replace(/-(?:audio-)?(?:latino|castellano|sub-ingles|ingles)\b.*$/, "");
 const compact = (text) => plainText(text).replace(/ /g, "");
 
 async function englishFetch(path, wait = ENGLISH_WAIT) {
@@ -773,7 +797,7 @@ async function findEnglish(shown, movie = false) {
   const main = mainOf(shown);
   const kept = readEnglish().get(main.id);
   if (kept && Date.now() - kept.at < ENGLISH_TTL) return kept.tip ? kept : null;
-  const words = main.slug.slice(main.slug.indexOf("/") + 1).replace(/-(?:audio-)?(?:latino|castellano|sub-ingles|ingles)\b.*$/, "").split("-");
+  const words = plainSlug(main).split("-");
   try {
     const html = await englishFetch("/filter?keyword=" + encodeURIComponent(words.join(" ").slice(0, 60)));
     const match = matchEnglish(html, words.join(""), movie);
@@ -971,6 +995,132 @@ async function openEnglish(ref) {
 
 const ENGLISH_SERVER = { host: ENGLISH_HOST, name: "MegaPlay", way: "capture", open: openEnglish };
 
+// ---------- más servidores, de anime-jl.net y animegratis.net ----------
+// Se consulta solo el título que se abre, sin copiar sus catálogos, y nunca impiden reproducir lo de tyanime.
+const DUB_SITE = "https://www.anime-jl.net";
+const GRATIS_SITE = "https://animegratis.net";
+const GRATIS_GROUP = { J: "ja", L: "lat", C: "cast" };
+const MORE_WAIT = 3500;
+const SEASON = /-(?:(\d)(?:st|nd|rd|th)-season|season-(\d)|s(\d)|(\d))$/;
+
+async function moreText(url) {
+  const r = await request(url, { timeoutMs: MORE_WAIT });
+  if (!r.ok) throw kino.error(r.status === 404 ? "not_found" : "unavailable", hostOf(url) + " respondio " + r.status);
+  return r.text();
+}
+
+// "Temporada 2", "2nda Temporada" y "2nd season" son lo mismo.
+const dubKey = (title, movie) => keyOf(title.replace(/espa[nñ]ol(?=\s+latino)/i, " ").replace(/(\d+)\s*(?:nda|da|ra|ta)\s+temporada/i, "season $1")
+  .replace(/temporada\s+(\d+)/i, "season $1").replace(/\bparte\s+(\d+)/i, "part $1"), movie);
+
+// Fichas del anime en anime-jl.net, una por idioma: [["L", "https://..."]]. Ante dos con el mismo nombre no vale ninguna.
+function dubSheets(sheet, movie) {
+  const slug = plainSlug(sheet);
+  return remember(`fichas ${movie} ${slug}`, async () => {
+    const html = await moreText(`${DUB_SITE}/animes?q=${encodeURIComponent(slug.replace(movie ? /-movie\b.*$/ : SEASON, "").replace(/-/g, " ").slice(0, 60))}`);
+    const wanted = dubKey(slug.replace(/-/g, " "), movie);
+    const found = [];
+    for (const block of html.split(/<article class=["']Anime/).slice(1)) {
+      const url = (/href=["'](https:\/\/www\.anime-jl\.net\/anime\/\d+\/[^"']+)/.exec(block) || [])[1];
+      const title = decodeEntities((/class=["']Title["']>([^<]+)/.exec(block) || [])[1] || "");
+      const film = /class=["']Type["'][^>]*>\s*pel[ií]cula/i.test(block) || /\bmovie\b|pel[ií]cula/i.test(title);
+      if (url && film === movie && dubKey(title, movie) === wanted) found.push([codeOf(title) || "J", url]);
+    }
+    return found.filter(([code]) => found.filter(([c]) => c === code).length === 1);
+  });
+}
+
+const missingCodes = ({ id, slug }, dubs) => {
+  const own = animes.get(id)?.versions.map((v) => v.code) || [codeOfSlug(slug)];
+  return [...ORDERS[preferred()]].filter((code) => !own.includes(code) && dubs.some(([c]) => c === code));
+};
+
+async function dubPage(sheet, code, movie, path) {
+  const [, url] = (await dubSheets(sheet, movie)).find(([c]) => c === code) || [];
+  return url ? moreText(url + path) : "";
+}
+
+async function dubChapters(sheet, code) {
+  const [, list] = /\bepisodes\s*=\s*(\[\[[\s\S]*?\])\s*;/.exec(await dubPage(sheet, code, false, "")) || [];
+  const numbers = [...(list || "").matchAll(/\[(\d+(?:\.\d+)?),"episodio-/g)].map((m) => Number(m[1])).sort((a, b) => a - b);
+  if (!numbers.length) throw failure("noChapters", "anime-jl sin capítulos: " + sheet.slug);
+  return numbers;
+}
+
+async function dubUrls(sheet, code, number) {
+  const html = await dubPage(sheet, code, !number, "/episodio-" + (number || 1));
+  return [...html.matchAll(/video\[\d+\]\s*=\s*'<iframe[^>]*\ssrc="([^"]+)"/g)].map((m) => decodeEntities(m[1]));
+}
+
+// animegratis no tiene un buscador que se pueda leer, pero la dirección sale del nombre: "x-2nd-season" es "x-2nda-temporada".
+function gratisSlugs(slug) {
+  const number = (SEASON.exec(slug) || []).slice(1).find(Boolean);
+  if (!number) return [slug];
+  const base = slug.replace(SEASON, "");
+  return [slug, `${base}-temporada-${number}`, ...(number === "2" ? [base + "-2nda-temporada"] : number === "3" ? [base + "-3ra-temporada"] : [])];
+}
+
+async function gratisUrls(sheet, code, number) {
+  const path = number ? "/episodio-" + number : "/pelicula";
+  const slug = plainSlug(sheet);
+  const [groups] = await remember(`animegratis ${slug}${path}`, async () => {
+    const pages = await Promise.all(gratisSlugs(slug).map((s) => moreText(`${GRATIS_SITE}/anime/${s}${path}`).catch((e) => e)));
+    const found = pages.map((html) => /id="player-ui-data"[^>]*>([\s\S]*?)<\/script>/.exec(html)).find(Boolean);
+    if (!found) throw pages.find((e) => e.code && e.code !== "not_found") || kino.error("not_found", "sin " + slug);
+    return [JSON.parse(found[1]).groups || {}];
+  });
+  return (groups[GRATIS_GROUP[code]] || []).flatMap((server) => server.players || []).map((p) => p.url);
+}
+
+// Servidores que el plugin sabe abrir para ese idioma; sin número es una película.
+async function moreEntries(sheet, code, number) {
+  if (!GRATIS_GROUP[code]) return [];
+  const found = await Promise.all([dubUrls, gratisUrls].map(async (read) => {
+    try { return await read(sheet, code, number); }
+    catch (e) {
+      log(read === dubUrls ? "anime-jl:" : "animegratis:", sheet.slug, e.code || "", e.message);
+      return [];
+    }
+  }));
+  const entries = entriesFor(found.flat());
+  log(`más servidores en ${SAID[code]}: ${entries.map((e) => e.server.name).join(", ") || "ninguno"} de ${found.map((f) => f.length).join(" y ")}`);
+  return entries;
+}
+
+// El mismo archivo con otra forma de su dirección.
+const sameUrl = (url) => url.replace("//mp4upload.com/", "//www.mp4upload.com/").replace("//uqload.is/", "//uqload.vc/");
+
+function entriesFor(urls) {
+  const entries = [];
+  for (const url of new Set(urls.map(sameUrl))) {
+    const server = serverOf(url);
+    if (server) entries.push({ url, server });
+  }
+  return entries;
+}
+
+// Los de tyanime van primero; de los que se abren a la vez, pocos: Kino admite 60 consultas por llamada.
+const MAX_DIRECT = 6;
+function joined(own, more) {
+  const all = [...own, ...more.filter((m) => !own.some((o) => o.url === m.url))];
+  const extra = all.filter((e) => e.server.way === "direct").slice(MAX_DIRECT);
+  return all.filter((e) => !extra.includes(e)).sort((a, b) => SERVERS.indexOf(a.server) - SERVERS.indexOf(b.server));
+}
+
+async function openDub(asked) {
+  const [, code, slug] = DUB_REF.exec(asked);
+  const sheet = { slug, id: Number(slug.split("/")[0]) };
+  const entries = joined([], await moreEntries(sheet, code, Number(asked.slice(asked.lastIndexOf(":") + 1))));
+  if (!entries.length) throw failure("unsupported", "ningún servidor admitido en " + asked);
+  const errors = [];
+  const stream = await playSet(asked, { code, entries }, [], errors, newTries());
+  if (!stream) throw failure(videoNotice(errors), "ningún servidor dio video");
+  let page = "";
+  try { page = await animePage(slug, CHECK_WAIT); } catch { /* vale el nombre del enlace */ }
+  await jotStart(asked, placeOf(asked), slug, infoOf(page, slug).title, `jl:${code}:${slug}`, code);
+  return stream;
+}
+
 // Una película se reproduce con el único capítulo de su página.
 async function movieChapter({ slug, id }) {
   const [first] = episodesIn(await animePage(slug, SITE_WAIT), id);
@@ -980,6 +1130,9 @@ async function movieChapter({ slug, id }) {
 
 const VIDEO_REQUEST = "^[^?#]+(\\.m3u8|\\.mpd|\\.mp4|/master\\.txt)";
 const MAX_CAPTURES = 3;
+// Kino da 75 s para reproducir: pasado esto no se empieza otra captura.
+const CAPTURE_LIMIT = 45 * 1000;
+const newTries = () => ({ left: MAX_CAPTURES, started: Date.now() });
 // OK.ru firma sus enlaces para el navegador que abrió la página: se lee y se reproduce con el mismo.
 const BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -1054,7 +1207,15 @@ async function fileStream(url, pattern, referer) {
   if (!m) throw kino.error("not_found", "sin video en " + hostOf(url));
   const video = decodeEntities(m[1]);
   const headers = { Referer: referer };
-  return { url: video, mime: "video/mp4", headers, height: await mp4Height((at, n) => rangeOf(video, headers, at, n)) };
+  let size = HEAD_BYTES;
+  const height = await mp4Height(async (at, n) => {
+    const bytes = await rangeOf(video, headers, at, n);
+    if (!at) size = bytes.length;
+    return bytes;
+  });
+  // Sendvid deja un clip de unos 36 KB en lugar de lo que borró: un capítulo nunca cabe entero en la cabecera.
+  if (size < HEAD_BYTES) throw kino.error("not_found", "video borrado en " + hostOf(url));
+  return { url: video, mime: "video/mp4", headers, height };
 }
 
 const OK_HEIGHTS = { mobile: 144, lowest: 240, low: 360, sd: 480, hd: 720, full: 1080, quad: 1440, ultra: 2160 };
@@ -1147,12 +1308,12 @@ async function assertAlive(url) {
   if (r.status === 404 || r.status === 410 || deleted) throw kino.error("not_found", "archivo borrado");
 }
 
-async function captureStream(url) {
+async function captureStream(url, timeoutMs = 18000) {
   await assertAlive(url);
   const host = hostOf(url);
   const started = Date.now();
   let page;
-  try { page = await kino.browser.capture(url, { match: VIDEO_REQUEST, timeoutMs: 18000 }); }
+  try { page = await kino.browser.capture(url, { match: VIDEO_REQUEST, timeoutMs }); }
   catch (e) {
     log(host, "captura fallo:", e.code || "", e.message, (Date.now() - started) + " ms");
     throw e;
@@ -1166,7 +1327,19 @@ async function captureStream(url) {
   return { ...first, alternatives: rest };
 }
 
-// De mejor a peor. Fuera de la lista: Byse, DoodStream y Streamtape (verificación que Kino no pasa), Mail.ru, Drive y Habetar (dominio suspendido).
+// Su página pregunta primero a dónde llevar; si el archivo ya no está, se sabe sin esperar a la captura.
+async function upnStream(url) {
+  const host = hostOf(url);
+  const file = encodeURIComponent(url.split("#")[1] || "");
+  const r = await request(`https://${host}/api/public/resolve?file1=${file}&host=${host}`, { headers: { Referer: url.split("#")[0] }, timeoutMs: 6000 });
+  if (r.status === 404) throw kino.error("not_found", "archivo borrado");
+  return captureStream(url, 22000);
+}
+
+// Byse cambia de dominio a menudo; tarda unos 20 segundos en entregar el video.
+const BYSE = ["byselapuix.com", "bysezoxexe.com", "bysesukior.com", "bysekoze.com", "bysetayico.com", "byseraguci.com", "bysevepoin.com"];
+
+// De mejor a peor. Fuera de la lista: DoodStream, Streamtape y Netu (verificación que Kino no pasa), Mail.ru, Drive y Habetar (dominio suspendido).
 const SERVERS = [
   { host: "www.mp4upload.com", name: "MP4Upload", way: "direct", open: (url) => fileStream(url, /<video\b[^>]*\bsrc="(https:[^"]+)"/i, "https://www.mp4upload.com/") },
   { host: "www.yourupload.com", name: "YourUpload", way: "direct", open: (url) => fileStream(url, /\bfile:\s*'(https:[^']+)'/i, "https://www.yourupload.com/") },
@@ -1174,10 +1347,14 @@ const SERVERS = [
   { host: "sendvid.com", name: "Sendvid", way: "direct", open: (url) => fileStream(url, /<source\b[^>]*\bsrc="(https:[^"]+)"/i, "https://sendvid.com/") },
   { host: "mega.nz", name: "MEGA", way: "mega", open: megaStream },
   { host: "playnixes.com", name: "Playnixes", way: "capture", open: (url) => captureStream(url) },
+  { host: "animeav1.uns.bio", hosts: ["anime.upns.pro"], name: "UPNShare", way: "capture", open: upnStream },
+  { host: BYSE[0], hosts: BYSE, name: "Byse", way: "capture", open: (url) => captureStream(url, 25000) },
   // Uqload va al final: en la app abrió la página, pero falló la conexión con su servidor de video (causa sin conocer).
   { host: "uqload.vc", name: "Uqload", way: "capture", open: (url) => captureStream(url) },
   { host: "uqload.cx", name: "Uqload", way: "capture", open: (url) => captureStream(url) },
 ];
+
+const serverOf = (url) => SERVERS.find((s) => s.host === hostOf(url) || s.hosts?.includes(hostOf(url)));
 
 async function openServer(server, url) {
   const { height, ...stream } = await server.open(url);
@@ -1207,7 +1384,7 @@ async function entriesOf(videos) {
   }));
   const entries = [];
   for (const url of new Set(found)) {
-    const server = SERVERS.find((s) => s.host === hostOf(url));
+    const server = serverOf(url);
     if (server) entries.push({ url, server });
     else if (url) log("servidor no admitido:", hostOf(url));
   }
@@ -1218,7 +1395,7 @@ async function entriesOf(videos) {
 // Abre un servidor suelto: la copia que Kino pide después, "<capítulo>|<idioma>|<url>". Hasta la 1.1.0 iba sin idioma.
 async function openCopy(copy) {
   const [, code, url] = /^(?:([A-Z]?)\|)?(.*)$/.exec(copy);
-  const server = url.startsWith("en:") ? ENGLISH_SERVER : SERVERS.find((s) => s.host === hostOf(url));
+  const server = url.startsWith("en:") ? ENGLISH_SERVER : serverOf(url);
   if (!server) throw failure("unsupported", "servidor no admitido: " + hostOf(url));
   try { return named(finish(await openServer(server, url), []), code); }
   catch (e) { throw failure(videoNotice([e]), server.name + ": " + (e.code || "") + " " + e.message); }
@@ -1236,15 +1413,24 @@ async function chapterCopies(ref, code) {
   return { html, code, entries };
 }
 
+// Los doblajes al español que tyanime no tiene.
+async function movieDubs(sheet) {
+  const codes = [...ORDERS[preferred()]].filter((code) => "LC".includes(code) && !(animes.get(sheet.id)?.versions || [{ code: codeOfSlug(sheet.slug) }]).some((v) => v.code === code));
+  const sets = await Promise.all(codes.map(async (code) => ({ html: "", code, entries: joined([], await moreEntries(sheet, code)) })));
+  return sets.filter((set) => set.entries.length);
+}
+
 async function movieCopies(ref) {
   const versions = versionsOf(ref);
-  const [english, ...found] = await Promise.all([findEnglish(versions[0], true), ...versions.map(async (v) => {
-    try { return await chapterCopies(await movieChapter(v), v.code || codeOfSlug(v.slug)); }
-    catch (e) { log("película", v.slug, e.code || "", e.message); return e; }
+  const [english, apart, ...found] = await Promise.all([findEnglish(versions[0], true), movieDubs(versions[0]), ...versions.map(async (v) => {
+    const code = v.code || codeOfSlug(v.slug);
+    const [own, more] = await Promise.all([movieChapter(v).then((chapter) => chapterCopies(chapter, code)).catch((e) => e), moreEntries(v, code)]);
+    if (!own.entries) log("película", v.slug, own.code || "", own.message);
+    return own.entries || more.length ? { html: own.html || "", code, entries: joined(own.entries || [], more) } : own;
   })]);
-  const good = found.filter((f) => f.entries);
+  const good = [...found.filter((f) => f.entries), ...apart];
   if (english) good.push({ html: "", code: "E", entries: [{ url: `en:${english.tip}:1`, server: ENGLISH_SERVER }] });
-  else if (versions.length === 1) for (const set of good) set.code = "";
+  else if (versions.length === 1 && good.length === 1) for (const set of good) set.code = "";
   if (!good.length) throw found[0];
   return good;
 }
@@ -1283,6 +1469,7 @@ export const resolve = guarded("resolve", async (asked) => {
     await noteEnglish(asked);
     return stream;
   }
+  if (DUB_REF.test(asked)) return openDub(asked);
   if (!asked.startsWith(MOVIE)) return playChapter(asked);
   const all = await movieCopies(asked);
   const [first] = versionsOf(asked);
@@ -1291,7 +1478,7 @@ export const resolve = guarded("resolve", async (asked) => {
   // Con el cambio ya avisado se va directo a ese idioma.
   const sets = all.slice(Math.max(0, all.findIndex((s) => s.code && s.code === agreed)));
   const errors = [];
-  const tries = { left: MAX_CAPTURES };
+  const tries = newTries();
   for (const [i, set] of sets.entries()) {
     if (set.code && set.code !== wanted && set.code !== agreed) throw otherLanguage(asked, wanted, set.code, (set.code === "E" && await englishReading(set.entries[0].url)) || "");
     // Las copias de otro idioma van sin su calidad: Kino baja solo a una más ligera y no debe cambiar el audio.
@@ -1305,22 +1492,25 @@ export const resolve = guarded("resolve", async (asked) => {
 });
 
 async function playChapter(asked) {
-  let cause;
-  try {
-    const set = await chapterCopies(asked, "");
+  const sheet = sheetOf(asked);
+  const tries = newTries();
+  const [own, more] = await Promise.all([chapterCopies(asked, "").catch((e) => e), sheet ? moreEntries(sheet, codeOfSlug(sheet.slug), sheet.number) : []]);
+  let cause = own;
+  const entries = joined(own.entries || [], more);
+  if (entries.length) {
     const errors = [];
-    const stream = await playSet(asked, set, [], errors, { left: MAX_CAPTURES });
+    const stream = await playSet(asked, { code: "", entries }, [], errors, tries);
     if (stream) {
       noteLacking(asked, false);
-      await noteStart(asked, set.html);
+      await noteStart(asked, own.html || "");
       return stream;
     }
-    cause = failure(videoNotice(errors), "ningún servidor dio video");
-  } catch (e) { cause = e; }
+    if (own.entries) cause = failure(videoNotice(errors), "ningún servidor dio video");
+  }
   // Si el sitio o sus servidores no responden, el video sí existe: se dice y no se cambia de idioma.
   if (cause.code !== "not_found" && cause.userMessage !== NOTICES.unsupported[1]) throw cause;
   log("capítulo sin video:", asked, cause.message);
-  const stream = await otherChapter(asked);
+  const stream = await otherChapter(asked, tries.started);
   if (!stream) throw cause;
   noteLacking(asked, true);
   await noteStart(asked, "");
@@ -1336,23 +1526,34 @@ function sheetOf(ref) {
   return { id, number: Number(m[2]), slug: animes.get(id)?.versions.find((v) => v.id === id).slug || id + "/" + m[1] };
 }
 
+async function copiesOf(version, number) {
+  try {
+    const chapter = (await chaptersOf(version, SITE_WAIT)).list.find((e) => e.number === number);
+    return chapter ? (await chapterCopies(chapter.ref, version.code)).entries : [];
+  } catch (e) {
+    log("otro idioma:", version.slug, e.code || "", e.message);
+    return [];
+  }
+}
+
 // El mismo capítulo en otro idioma del sitio o, si no lo hay, el doblaje al inglés; null si no existe. Pregunta antes de
 // cambiar; el permiso vale para toda la serie durante unas horas, para no cortar el paso al capítulo siguiente.
-async function otherChapter(asked) {
+async function otherChapter(asked, started) {
   const sheet = sheetOf(asked);
   if (!sheet) return null;
   const wanted = codeOfSlug(sheet.slug);
   const serie = "serie/" + sheet.id;
-  const versions = otherVersions(sheet);
+  const versions = [...otherVersions(sheet), ...missingCodes(sheet, await dubSheets(sheet, false).catch(() => [])).map((code) => ({ code }))];
   const agreed = agreedCode(serie);
   for (const version of versions.slice(Math.max(0, versions.findIndex((v) => v.code === agreed)))) {
     if (agreed === "E") break;
     // Se abre antes de ofrecerlo: así no se pregunta por un idioma que tampoco tiene video.
     let stream;
     try {
-      const chapter = (await chaptersOf(version, SITE_WAIT)).list.find((e) => e.number === sheet.number);
-      stream = chapter && await playSet(asked, await chapterCopies(chapter.ref, version.code), [], [], { left: 1 });
-    } catch (e) { log("otro idioma:", version.slug, e.code || "", e.message); }
+      const [own, more] = await Promise.all([version.slug ? copiesOf(version, sheet.number) : [], moreEntries(sheet, version.code, sheet.number)]);
+      const entries = joined(own, more);
+      stream = entries.length && await playSet(asked, { code: version.code, entries }, [], [], { left: 1, started });
+    } catch (e) { log("otro idioma:", version.slug || version.code, e.code || "", e.message); }
     if (stream && version.code !== agreed) throw otherLanguage(serie, wanted, version.code);
     if (stream) return stream;
   }
@@ -1382,14 +1583,23 @@ async function playSet(asked, { code, entries }, others, errors, tries) {
     return { ...rest, label: named({ label }, code).label, alternatives: [...own, ...copies, ...others].slice(0, 8) };
   };
 
-  // Los directos se abren a la vez y gana el de mejor calidad; a igual calidad, el orden de SERVERS.
-  const opened = (await Promise.all(by("direct").map(async (entry) => {
-    try { return { entry, stream: await openServer(entry.server, entry.url) }; }
-    catch (e) { failed(entry, e); return null; }
-  }))).filter(Boolean).sort((a, b) => b.stream.height - a.stream.height);
+  // Los directos se abren a la vez y gana el de mejor calidad; a igual calidad, el orden de SERVERS. Con uno en 1080p no
+  // se espera a los lentos: quedan como copias.
+  const waiting = new Set(by("direct"));
+  const done = [];
+  await new Promise((ready) => {
+    if (!waiting.size) ready();
+    for (const entry of [...waiting]) {
+      openServer(entry.server, entry.url).then((stream) => done.push({ entry, stream }), (e) => failed(entry, e)).then(() => {
+        waiting.delete(entry);
+        if (!waiting.size || done.some((o) => o.stream.height >= 1080)) ready();
+      });
+    }
+  });
+  const opened = entries.map((entry) => done.find((o) => o.entry === entry)).filter(Boolean).sort((a, b) => b.stream.height - a.stream.height);
   if (opened.length) {
     const [best, ...rest] = opened;
-    return answer(best.stream, [...rest.map((o) => lazy(o.entry, o.stream.label)), ...by("capture").map((e) => lazy(e))]);
+    return answer(best.stream, [...rest.map((o) => lazy(o.entry, o.stream.label)), ...[...waiting].map((e) => lazy(e)), ...by("capture").map((e) => lazy(e))]);
   }
 
   // Kino no admite copias alternativas junto a un video servido por `read`: MEGA va solo.
@@ -1402,7 +1612,7 @@ async function playSet(asked, { code, entries }, others, errors, tries) {
 
   const captures = by("capture");
   for (const [i, entry] of captures.entries()) {
-    if (tries.left <= 0) break;
+    if (tries.left <= 0 || Date.now() - tries.started > CAPTURE_LIMIT) break;
     try { return answer(await openServer(entry.server, entry.url), captures.slice(i + 1).map((e) => lazy(e))); }
     catch (e) {
       failed(entry, e);
@@ -1968,6 +2178,7 @@ function ownRef(ref) {
 function placeOf(ref) {
   if (ref.startsWith(MOVIE)) return { id: String(readRef(ref).id) };
   if (ENGLISH_REF.test(ref)) return { id: readRef(ref).id + ENGLISH_ID, episode: Number(ref.slice(ref.lastIndexOf(":") + 1)) };
+  if (DUB_REF.test(ref)) return { id: readRef(ref).id + "-" + readRef(ref).dub, episode: Number(ref.split("|")[0].split(":")[3]) };
   const m = /-(\d+(?:\.\d+)?)@(\d+)$/.exec(ref.split("|")[0]);
   return m && { id: m[2], episode: Number(m[1]) };
 }
