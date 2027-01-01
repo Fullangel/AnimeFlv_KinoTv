@@ -333,7 +333,7 @@ test("un doblaje sin video no se anuncia ni se abre de primero", async () => {
   const LATIN = card(6448, "bishoujo-senshi-sailor-moon-r-the-movie-latino", "Bishoujo Senshi Sailor Moon R: The Movie Latino", "Película");
   fakeKino({ [directory("q=sailor")]: LATIN, [directory("genero%5B%5D=Latino-Espa%C3%B1ol")]: LATIN + card(2546, "naruto-latino", "Naruto latino") });
   const plugin = await load();
-  assert.deepEqual((await plugin.search({ q: "sailor" }))[0].badges, ["Película"]);
+  assert.deepEqual((await plugin.search({ q: "sailor" }))[0].badges, ["Película", "Inglés"]);
   assert.deepEqual((await plugin.browse("espanol")).items.map((i) => i.id), ["2546"]);
 });
 
@@ -572,6 +572,64 @@ test("si el ingles falla lo dice con una frase clara", async () => {
   await assert.rejects((await load()).resolve("en:7:2037/naruto:1"), (e) => /navegador oculto/.test(e.userMessage));
   fakeKino({ ...NARUTO });
   await assert.rejects((await load()).episodes("en:7:2037/naruto"), (e) => /versión en inglés/.test(e.userMessage));
+});
+
+const LOST = { status: 500, body: "Attempt to read property player_url on null" };
+test("un capitulo sin video suena en otro idioma, la lista lo dice y se anota en seguir viendo", async () => {
+  const progress = new Map();
+  const pages = { ...NARUTO, ...ENGLISH, [BASE]: FRONT, [BASE + "/episodio/51/ao-no-hako-1"]: LOST };
+  const { storage } = fakeKino(pages, { capture: playEnglish, progress });
+  let plugin = await load();
+  // Sin otra versión en el sitio queda el doblaje al inglés.
+  const stream = await plugin.resolve("51/ao-no-hako-1@2037");
+  assert.equal(stream.label, "Inglés · MegaPlay");
+  const { episodes: marked, series } = await plugin.episodes("2037/naruto");
+  assert.match(series.overview, /^El episodio 1 no tiene video en japonés: se reproduce en /);
+  assert.match(marked[0].title, /^Episodio 1 \(en (inglés|español latino)\)$/);
+  assert.match(marked[0].overview, /^No hay video en japonés: se reproduce en /);
+  assert.equal(marked[1].title, "Episodio 2");
+  assert.deepEqual([progress.get("2037").title, progress.get("2037").resume.episode], ["Ao no Hako", 1]);
+  await plugin.playerEvent({ type: "paused" }, { ref: "51/ao-no-hako-1@2037", kind: "episode", positionMs: 6e5, durationMs: 12e5 });
+  assert.match(await shelf(plugin), /Ep\. 1 · 10 min/);
+  // Cuando el sitio lo sube, deja de estar marcado.
+  fakeKino({ ...pages, ...PLAYED }, { capture: captureX, storage, progress });
+  plugin = await load();
+  await plugin.resolve("51/ao-no-hako-1@2037");
+  assert.equal((await plugin.episodes("2037/naruto")).episodes[0].title, "Episodio 1");
+  // Con el sitio caído el video sí existe: no se cambia de idioma.
+  fakeKino({ ...pages, [BASE + "/episodio/51/ao-no-hako-1"]: 503 }, { capture: playEnglish });
+  await assert.rejects((await load()).resolve("51/ao-no-hako-1@2037"), (e) => /fuera de servicio/.test(e.userMessage));
+  // Y sin ninguna otra copia se dice que falta.
+  fakeKino({ [BASE + "/episodio/51/ao-no-hako-1"]: LOST });
+  await assert.rejects((await load()).resolve("51/ao-no-hako-1@2037"), (e) => /todavía no tiene el video/.test(e.userMessage));
+});
+
+test("una pelicula que suena en la copia inglesa lo avisa y sale en seguir viendo", async () => {
+  const ref = "pelicula/6449/bishoujo-senshi-sailor-moon-r-the-movie";
+  const progress = new Map();
+  const storage = new Map([["arte", JSON.stringify([["Bishoujo Senshi Sailor Moon R The Movie", { wide: "https://image.tmdb.org/b.jpg", tall: "x", text: "De TMDB." }]])]]);
+  fakeKino({ ...ENGLISH, [BASE]: FRONT,
+    [directory("type%5B%5D=Pel%C3%ADcula")]: card(6449, ref.split("/")[2], "Bishoujo Senshi Sailor Moon R The Movie", "Película"),
+    [`${BASE}/anime/${ref.slice(9)}`]: animePage([1]), [BASE + "/episodio/51/ao-no-hako-1"]: LOST,
+    [enSearch("bishoujo senshi sailor moon r the movie")]: enCard(7, "Bishoujo Senshi Sailor Moon R The Movie", "Sailor Moon R", { type: "MOVIE" }) },
+  { capture: playEnglish, progress, storage });
+  const plugin = await load();
+  // La tarjeta ya lo dice: su sinopsis tapa la de la ficha.
+  const item = (await plugin.home()).flatMap((r) => r.items).find((i) => i.id === "6449");
+  assert.deepEqual([item.backdrop, item.overview, item.badges], ["https://image.tmdb.org/b.jpg", "Se reproduce en inglés: no hay video en japonés. De TMDB.", ["Película", "Inglés"]]);
+  assert.match((await plugin.details(ref)).overview, /^Se reproduce en inglés: no hay video en japonés\./);
+  // En la pantalla propia se pregunta antes de abrirla; en el Inicio de Kino, que no admite preguntas, se abre.
+  const { state } = await plugin.screenEvent({ name: "tab", arg: "peliculas", state: {}, ...PHONE });
+  const [, arg] = /"event":"idioma","arg":("(?:[^"\\]|\\.)*")/.exec(JSON.stringify(await plugin.screen({ state, ...PHONE })));
+  const { dialog } = await plugin.screenEvent({ name: "idioma", arg: JSON.parse(arg) });
+  assert.equal(dialog.body, "Se reproduce en inglés: no hay video en japonés.");
+  const yes = await plugin.screenEvent({ name: dialog.buttons[0].event, arg: dialog.buttons[0].arg });
+  assert.equal(yes.go.title.ref, ref);
+  assert.doesNotMatch(JSON.stringify(await plugin.homeSection({ id: "peliculas", tab: "foryou" })), /"event"/);
+  assert.equal((await plugin.resolve(ref)).label, "Inglés · MegaPlay");
+  const sent = "plg1:tyanime:" + Buffer.from(JSON.stringify({ r: ref })).toString("base64url");
+  await plugin.playerEvent({ type: "paused" }, { ref: sent, kind: "movie", positionMs: 6e5, durationMs: 36e5 });
+  assert.match(await shelf(plugin), /"Inglés · Quedan 50 min"/);
 });
 
 test("el logotipo cabe en la proporcion que admite Kino", () => {

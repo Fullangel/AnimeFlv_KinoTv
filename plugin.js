@@ -89,9 +89,11 @@ const guarded = (run) => async (...args) => {
   }
 };
 
+const LACKS_MARK = "player_url";
 // Kino corta cada llamada a los 20 s y la búsqueda a los 15 s.
 async function getHtml(url, timeoutMs = 12000) {
-  const r = await kino.fetch(url, { timeoutMs });
+  // Su página de error pesa 600 KB y a veces no termina de llegar: se lee solo hasta la marca.
+  const r = await kino.fetch(url, { timeoutMs, ...(url.includes("/episodio/") ? { stopAt: LACKS_MARK } : {}) });
   if (!r.ok) throw lacksVideo(r) ? failure("missing", "capítulo sin video en el sitio: " + url.slice(BASE.length)) : statusFailure(r.status);
   return r.text();
 }
@@ -99,7 +101,7 @@ async function getHtml(url, timeoutMs = 12000) {
 // Un capítulo anunciado sin video hace fallar la página del sitio (500), que nombra el dato que le falta.
 function lacksVideo(r) {
   if (r.status !== 500) return false;
-  try { return r.text().includes("player_url"); } catch { return false; }
+  try { return r.text().includes(LACKS_MARK); } catch { return false; }
 }
 
 function decodeEntities(text) {
@@ -171,6 +173,8 @@ const codeOf = (title) => (LANGUAGE_NAME.exec(title)?.[1][0] || "").toUpperCase(
 const MULTIPART = new Set([682, 736, 761, 799, 1174, 1371, 1638, 2122, 2242, 2549, 2575, 2608, 2758, 2771, 3043, 3118, 3218, 3340, 3343, 3429, 3482, 3515, 3567, 3568, 3776, 3804, 3805, 3806, 3807, 3808, 3896, 3981, 4070, 4094, 4255, 4484, 4485, 4615, 4655, 4746, 5001, 5249, 5256, 5270, 5358, 5523, 5576, 5786, 5866]);
 // Fichas de un idioma que el sitio publica sin un video que el plugin pueda abrir; la rehace scripts/sin-video.mjs.
 const NO_VIDEO = new Set([413, 2671, 2796, 3002, 3176, 3344, 3348, 3350, 3688, 3703, 4136, 4952, 5048, 5516, 6439, 6448, 6449]);
+// Capítulos de series dobladas que el sitio anuncia sin su video. Los rehace scripts/capitulos-sin-video.mjs.
+const NO_CHAPTER = new Set([45180, 47523, 48113, 48119, 48120, 48122, 49054, 50577, 50617, 50637, 50645, 50654, 50667, 51221, 51222, 51223, 51224, 51225, 51226, 51227, 51228, 51229, 51230, 51233, 51237, 51238, 51239, 51240, 51243, 51245, 51246, 51248, 51249, 54320, 54380, 54412, 54415, 54420, 54431, 54921, 54925, 54931, 54937, 54942, 54943, 54954, 54957, 54961, 55685, 56396, 56397, 56398, 56400, 56401, 56404, 56650, 56665, 56684, 56860, 56870, 58005, 58008, 58009, 58011, 58012, 58013, 58014, 58015, 58016, 58095, 58103, 58104, 58112, 58113, 58114, 58115, 58123, 58140, 58433, 58937, 59000, 59001, 59006, 59015, 59052, 59386, 59387, 59389, 59390, 59391, 59393, 59395, 59397, 59398, 59463, 59590, 59591, 59592, 59594, 59595, 59596, 59597, 59598, 59599, 59600, 59601, 59602, 59603, 59604, 59605, 59606, 59607, 59608, 59610, 59611, 59613, 59614, 59615, 59616, 59617, 59618, 59619, 59620, 59621, 59622, 59623, 59625, 59626, 59627, 59628, 59629, 59630, 59631, 59632, 59633, 59635, 59636, 59637, 59638, 59639, 59640, 59641, 59642, 59643, 59644, 59645, 59646, 59647, 59648, 59649, 59650, 59651, 59652, 59654, 59655, 59656, 59657, 59658, 59659, 59660, 59661, 59662, 59663, 59664, 59665, 59666, 59667, 59668, 59669, 59670, 59671, 61261, 61262, 63662, 63668, 63679, 63680, 63681, 64666, 69861, 69865, 70415, 70421, 70427, 70445, 70523, 75407, 76735, 76738, 76743, 76744, 85891, 88048]);
 const MOVIE = "pelicula/";
 const ENGLISH_REF = /^en:(\d+):(\d+\/[^:|]+)/;
 
@@ -216,6 +220,15 @@ function versionsOf(ref) {
   return [asked, ...byPreference(versions).filter((v) => v !== asked)];
 }
 
+// Lo que se sabe sin consultar nada: en qué idioma suena una película que no tiene video en el suyo. Las que no lo tienen
+// en ninguno del sitio están dobladas en Anikoto.
+function noticeOf({ id, ref, kind }) {
+  if (kind !== "movie" || !NO_VIDEO.has(Number(id))) return "";
+  const [wanted, ...others] = versionsOf(ref);
+  const code = others.find((v) => !NO_VIDEO.has(v.id))?.code || "E";
+  return `Se reproduce en ${SAID[code]}: no hay video en ${SAID[wanted.code || codeOfSlug(wanted.slug)]}.`;
+}
+
 // Las versiones de un anime son el mismo título aunque cada una tenga su ficha.
 const animeId = (id) => animes.get(Number(id))?.versions[0].id ?? Number(id);
 
@@ -223,6 +236,8 @@ const isMovie = (id, type) => /^pel[ií]cula$/i.test(type || "") && !MULTIPART.h
 
 function spokenIn(versions) {
   const codes = versions.filter((v) => !NO_VIDEO.has(v.id)).map((v) => v.code);
+  // Sin video en ninguno de sus idiomas solo queda la copia en inglés.
+  if (!codes.length) return SPOKEN.E;
   return codes.includes("L") && codes.includes("C") ? "Español" : SPOKEN[codes.find((c) => SPOKEN[c])];
 }
 
@@ -330,9 +345,13 @@ function keepArt() {
   }
 }
 
+// Kino prefiere la sinopsis de la tarjeta a la de la ficha, y «Ver ahora» puede saltarse la ficha: el aviso va en las dos.
 function withArt(item) {
   const art = artMap().get(artQuery(item.title));
-  return art ? { ...item, backdrop: art.wide, overview: item.overview || art.text, tall: art.tall } : item;
+  const own = item.overview || art?.text;
+  const notice = noticeOf(item);
+  const overview = (notice && !own?.startsWith(notice) ? [notice, own] : [own]).filter(Boolean).join(" ");
+  return { ...item, ...(overview ? { overview } : {}), ...(art ? { backdrop: art.wide, tall: art.tall } : {}) };
 }
 
 // La última portada buena queda guardada: se usa si es reciente o si el sitio no responde.
@@ -576,13 +595,50 @@ export const episodes = guarded(async (ref) => {
     const main = mainOf(shown);
     versions.push({ id: main.id + ENGLISH_ID, ref: `en:${english.tip}:${main.slug}`, title: LANGUAGES.E, current: Boolean(asked.tip) });
   }
+  const lacking = asked.tip ? "" : markLacking(list, shown, english);
   const series = await infoWithArt(html, shown.slug);
+  if (lacking) series.overview = [lacking, series.overview].filter(Boolean).join("\n\n");
   if (shown !== wanted) series.overview = [`Todavía no hay capítulos en ${SAID[wanted.code]}: se muestran en ${SAID[shown.code]}.`, series.overview].filter(Boolean).join("\n\n");
   return {
     series, episodes: list,
     ...(versions.length > 1 ? { seasons: versions.map(({ current, ...v }) => (current ? { ...v, current } : v)) } : {}),
   };
 });
+
+// Un capítulo que el sitio anuncia sin video suena en otro idioma: se dice en la lista, antes de tocarlo.
+const LACKING_KEY = "faltan";
+const MAX_LACKING = 200;
+const chapterId = (ref) => Number(ref.split("/")[0]);
+
+function readLacking() {
+  try { return new Set(JSON.parse(kino.storage.get(LACKING_KEY))); } catch { return new Set(); /* ninguno anotado */ }
+}
+
+function noteLacking(ref, lacks) {
+  const ids = readLacking();
+  const id = chapterId(ref);
+  if (ids.has(id) === lacks) return;
+  if (lacks) ids.add(id); else ids.delete(id);
+  try { kino.storage.set(LACKING_KEY, JSON.stringify([...ids].slice(-MAX_LACKING))); }
+  catch (e) { log("capítulo sin anotar:", e.code || "", e.message); }
+}
+
+function markLacking(list, shown, english) {
+  const noted = readLacking();
+  const code = otherVersions(shown)[0]?.code || (english ? "E" : "");
+  const said = SAID[shown.code || codeOfSlug(shown.slug)];
+  const lacking = list.filter(({ ref }) => NO_CHAPTER.has(chapterId(ref)) || noted.has(chapterId(ref)));
+  for (const chapter of lacking) {
+    chapter.title += code ? ` (en ${SAID[code]})` : " (sin video)";
+    chapter.overview = `No hay video en ${said}` + (code ? `: se reproduce en ${SAID[code]}.` : " todavía.");
+  }
+  if (!lacking.length) return "";
+  const one = lacking.length === 1;
+  return (one ? `El episodio ${lacking[0].number} no tiene video en ${said}` : `Hay ${lacking.length} episodios sin video en ${said}`)
+    + (code ? `: se reproduce${one ? "" : "n"} en ${SAID[code]}.` : ".");
+}
+
+const otherVersions = ({ slug }) => versionsOf(slug).slice(1).filter((v) => !NO_VIDEO.has(v.id));
 
 // Kino la llama al abrir una película; una serie ya trae su ficha en `episodes`.
 export const details = guarded(async (ref) => {
@@ -610,6 +666,10 @@ const ENGLISH_ID = "-en";
 const ENGLISH_KEY = "ingles";
 const ENGLISH_TTL = 24 * 60 * 60 * 1000;
 const ENGLISH_WAIT = 4000;
+// Para reproducir se insiste una vez: dos esperas cortas salvan una conexión atascada mejor que una larga.
+const ENGLISH_PLAY_WAIT = 5000;
+// Kino da 75 s para reproducir y cada captura puede gastar 20: pasado esto no se empieza otra.
+const ENGLISH_LIMIT = 35 * 1000;
 const MAX_ENGLISH = 300;
 const TRACKS = { Spanish: "es", English: "en", Portuguese: "pt", French: "fr", Italian: "it", German: "de", Arabic: "ar", Russian: "ru", Turkish: "tr", Polish: "pl", Indonesian: "id", Vietnamese: "vi", Thai: "th", Chinese: "zh" };
 
@@ -624,9 +684,17 @@ async function englishFetch(path, wait = ENGLISH_WAIT) {
   return r.text();
 }
 
+async function englishPlay(path) {
+  try { return await englishFetch(path, ENGLISH_PLAY_WAIT); }
+  catch (e) {
+    if (e.code !== "timeout" && e.code !== "network") throw e;
+    return englishFetch(path, ENGLISH_PLAY_WAIT);
+  }
+}
+
 // Las listas llegan como { result: "<html>" } o { result: { html } }.
 async function englishPart(path) {
-  const { result } = JSON.parse(await englishFetch(path));
+  const { result } = JSON.parse(await englishPlay(path));
   return typeof result === "string" ? result : result.html;
 }
 
@@ -711,17 +779,19 @@ function skipOf(data) {
 
 // "en:<id de Anikoto>:<ficha>:<capítulo>"; la copia de una película va sin ficha.
 async function openEnglish(ref) {
+  const started = Date.now();
   const [, tip, number] = /^en:(\d+):(?:.*:)?([\d.]+)$/.exec(ref);
   const list = await englishChapters(tip);
   const chapter = list.find((e) => e.number === Number(number));
   if (!chapter) throw kino.error("not_found", "sin capítulo " + number);
   const servers = await englishPart("/ajax/server/list?servers=" + encodeURIComponent(chapter.ids));
   const dub = servers.slice(servers.indexOf('data-type="dub"'));
-  const links = servers.includes('data-type="dub"') ? [...dub.matchAll(/data-link-id="([^"]+)"/g)].slice(0, 2) : [];
+  const links = servers.includes('data-type="dub"') ? [...dub.matchAll(/data-link-id="([^"]+)"/g)].slice(0, 3) : [];
   let last = kino.error("not_found", "sin servidores en inglés");
   for (const [, link] of links) {
+    if (Date.now() - started > ENGLISH_LIMIT) break;
     try {
-      const { result } = JSON.parse(await englishFetch("/ajax/server?get=" + encodeURIComponent(link)));
+      const { result } = JSON.parse(await englishPlay("/ajax/server?get=" + encodeURIComponent(link)));
       if (hostOf(result.url) !== ENGLISH_HOST) throw kino.error("unavailable", "servidor no admitido: " + hostOf(result.url));
       const [page, subtitles] = await Promise.all([
         kino.browser.capture(result.url, { timeoutMs: 20000, headers: { Referer: ENGLISH_SITE + "/" } }), englishTracks(result.url),
@@ -1049,11 +1119,11 @@ export const resolve = guarded(async (asked) => {
     await noteEnglish(asked);
     return stream;
   }
-  const movie = asked.startsWith(MOVIE);
-  const all = movie ? await movieCopies(asked) : [await chapterCopies(asked, "")];
-  const [first] = movie ? versionsOf(asked) : [];
-  const wanted = first && (first.code || codeOfSlug(first.slug));
-  const agreed = movie && agreedCode(asked);
+  if (!asked.startsWith(MOVIE)) return playChapter(asked);
+  const all = await movieCopies(asked);
+  const [first] = versionsOf(asked);
+  const wanted = first.code || codeOfSlug(first.slug);
+  const agreed = agreedCode(asked);
   // Con el cambio ya avisado se va directo a ese idioma.
   const sets = all.slice(Math.max(0, all.findIndex((s) => s.code && s.code === agreed)));
   const errors = [];
@@ -1064,11 +1134,59 @@ export const resolve = guarded(async (asked) => {
     const others = sets.slice(i + 1).flatMap((s) => s.entries.filter((e) => e.server.way !== "mega").map((e) => lazyCopy(asked, s.code, e)));
     const stream = await playSet(asked, set, others, errors, tries);
     if (!stream) continue;
-    await noteStart(asked, set.html);
+    await noteStart(asked, set.html, set.code === wanted ? undefined : set.code);
     return stream;
   }
   throw failure(videoNotice(errors), "ningún servidor dio video");
 });
+
+async function playChapter(asked) {
+  let cause;
+  try {
+    const set = await chapterCopies(asked, "");
+    const errors = [];
+    const stream = await playSet(asked, set, [], errors, { left: MAX_CAPTURES });
+    if (stream) {
+      noteLacking(asked, false);
+      await noteStart(asked, set.html);
+      return stream;
+    }
+    cause = failure(videoNotice(errors), "ningún servidor dio video");
+  } catch (e) { cause = e; }
+  // Si el sitio o sus servidores no responden, el video sí existe: se dice y no se cambia de idioma.
+  if (cause.code !== "not_found" && cause.userMessage !== NOTICES.unsupported[1]) throw cause;
+  log("capítulo sin video:", asked, cause.message);
+  const stream = await otherChapter(asked);
+  if (!stream) throw cause;
+  noteLacking(asked, true);
+  await noteStart(asked, "");
+  return stream;
+}
+
+// "98141/anime-12@6408" -> la ficha "6408/anime" y el 12: el enlace del capítulo es el de su ficha con el número.
+function sheetOf(ref) {
+  if (ref.startsWith(MOVIE)) return readRef(ref);
+  const m = /^\d+\/(.+)-(\d+(?:\.\d+)?)@(\d+)$/.exec(ref);
+  if (!m) return null;
+  const id = Number(m[3]);
+  return { id, number: Number(m[2]), slug: animes.get(id)?.versions.find((v) => v.id === id).slug || id + "/" + m[1] };
+}
+
+// El mismo capítulo en otro idioma del sitio o, si no lo hay, el doblaje al inglés. Null si no existe; si existe y falla, lanza su aviso.
+async function otherChapter(asked) {
+  const sheet = sheetOf(asked);
+  if (!sheet) return null;
+  for (const version of otherVersions(sheet)) {
+    try {
+      const chapter = (await chaptersOf(version, SITE_WAIT)).list.find((e) => e.number === sheet.number);
+      const stream = chapter && await playSet(asked, await chapterCopies(chapter.ref, version.code), [], [], { left: 1 });
+      if (stream) return stream;
+    } catch (e) { log("otro idioma:", version.slug, e.code || "", e.message); }
+  }
+  const english = await findEnglish(sheet);
+  if (!english) return null;
+  return openCopy(`E|en:${english.tip}:${mainOf(sheet).slug}:${sheet.number}`);
+}
 
 const lazyCopy = (asked, code, { server, url }, label = server.name) => named({ label, ref: `${asked}|${code}|${url}` }, code);
 
@@ -1186,12 +1304,14 @@ function shorten(value, max) {
 
 // ---------- piezas de las pantallas ----------
 const openTitle = ({ ref, kind, id, title }) => ({ go: { title: { ref, kind, id, title: title.slice(0, 200) } } });
+// En las pantallas propias, una película que suena en otro idioma lo pregunta antes. `quiet`: donde no se puede, o ya se vio.
+const tapOf = (item) => (!item.quiet && noticeOf(item) ? { event: "idioma", arg: JSON.stringify({ ref: item.ref, kind: item.kind, id: item.id, title: item.title.slice(0, 200) }) } : openTitle(item));
 const searchButton = { type: "IconButton", icon: "search", labelText: "Buscar en Nakama", onPressed: { go: { search: { q: "" } } } };
 
 function starCard(item) {
   return {
     type: "heroCard", title: item.title, text: item.overview && shorten(item.overview, 160), image: item.backdrop || item.poster,
-    buttons: [{ type: "ElevatedButton", icon: "play", labelText: "Ver ahora", onPressed: openTitle(item) }],
+    buttons: [{ type: "ElevatedButton", icon: "play", labelText: "Ver ahora", onPressed: tapOf(item) }],
   };
 }
 
@@ -1238,7 +1358,7 @@ function wideCard(item, key, tv) {
   const note = cardNote(item);
   const bar = item.fraction > 0;
   return {
-    type: "Stack", key, width: 200, borderRadius: "medium", onTap: openTitle(item), ...(tv ? { focusData: focusOf(item) } : {}),
+    type: "Stack", key, width: 200, borderRadius: "medium", onTap: tapOf(item), ...(tv ? { focusData: focusOf(item) } : {}),
     children: [
       { type: "Image", url: item.backdrop || item.poster, alt: item.title, width: 200, aspect: "16:9", fit: "cover", focus: item.backdrop ? "center" : "top" },
       { type: "Image", url: SHADE_BOTTOM, fit: "cover", positioned: { left: 0, right: 0, bottom: 0, height: bar ? 88 : 76 } },
@@ -1255,7 +1375,7 @@ function posterCard(item, key, tv) {
   const width = tv ? 96 : 120;
   const note = cardNote(item);
   return {
-    type: "Column", key, width, gap: 4, borderRadius: "medium", onTap: openTitle(item), ...(tv ? { focusData: focusOf(item) } : {}),
+    type: "Column", key, width, gap: 4, borderRadius: "medium", onTap: tapOf(item), ...(tv ? { focusData: focusOf(item) } : {}),
     children: [
       { type: "Image", url: item.poster || item.backdrop, alt: item.title, width, aspect: "2:3", fit: "cover", borderRadius: "medium" },
       ...(tv ? [] : [
@@ -1306,7 +1426,7 @@ export const homeSection = guarded(async ({ id, tab }) => {
   const row = rows.find((r) => r.id === (id === "portada" ? "episodios" : id));
   if (!row) return null;
   if (id === "portada" || WIDE_ROWS.includes(id)) await findArt(row.items.slice(0, ROW_CARDS), PIECE_ART_WAIT);
-  const items = row.items.slice(0, ROW_CARDS).map(withArt);
+  const items = row.items.slice(0, ROW_CARDS).map((item) => ({ ...withArt(item), quiet: true }));
   if (id === "portada") {
     const cards = items.filter((i) => i.backdrop).slice(0, MAX_STARS).map((item) => ({ ...starCard(item), height: 480 }));
     return cards.length ? { root: { type: "PageView", key: "portada", autoPlayMs: 7000, children: cards } } : null;
@@ -1345,7 +1465,7 @@ function coverPage(item, device) {
           { type: "Text", text: item.title, style: "h2", maxLines: 2 },
           ...(note ? [{ type: "Text", text: note, style: "label", maxLines: 1 }] : []),
           ...(item.overview ? [{ type: "Text", text: shorten(item.overview, 160), style: "p", maxLines: 3, maxWidth: 560 }] : []),
-          { type: "ElevatedButton", icon: "play", labelText: "Ver ahora", onPressed: openTitle(item) },
+          { type: "ElevatedButton", icon: "play", labelText: "Ver ahora", onPressed: tapOf(item) },
         ],
       },
     ],
@@ -1398,7 +1518,8 @@ function immersiveScreen(tab, page, failed, { device, insets, caps }) {
 // ---------- portada de TV ----------
 // El fondo, el título y el texto siguen a la tarjeta con el foco. Lo hace Kino con `focusData` y `focusSlot`.
 function tvScreen(tab, rows, failed, caps) {
-  const first = rows?.length ? focusOf(rows[0].items[0]) : null;
+  const [item] = rows?.[0]?.items || [];
+  const first = item ? focusOf(item) : null;
   const below = failed ? [{ type: "Column", fill: true, gap: 12, padding: { start: 48, end: 48 }, children: failedNodes(failed) }]
     : rows ? rows.map((row) => cardRow(tab, row, true))
       : [{ type: "Row", gap: 12, padding: { start: 48, end: 48, top: 32 }, children: [1, 2, 3, 4].map(() => ({ type: "Skeleton", shape: "card", flex: 1 })) }];
@@ -1421,7 +1542,7 @@ function tvScreen(tab, rows, failed, caps) {
             children: [
               { type: "Text", focusSlot: "title", text: first.title, style: "h2", maxLines: 2 },
               { type: "Text", focusSlot: "subtitle", text: first.subtitle, style: "p", maxLines: 4 },
-              { type: "ElevatedButton", key: "ver-ahora", focusSlot: "play", icon: "play", labelText: "Ver ahora", onPressed: openTitle(first) },
+              { type: "ElevatedButton", key: "ver-ahora", focusSlot: "play", icon: "play", labelText: "Ver ahora", onPressed: tapOf(item) },
             ],
           }] : []),
           { type: "Row", gap: 16, crossAxisAlignment: "center", positioned: { top: 16, left: 48, right: 72 }, children: [LOGO_IMAGE, { ...tabLinks(tab), flex: 1 }, searchButton] },
@@ -1465,7 +1586,7 @@ async function keepPlace(type, id, { episode, positionMs, durationMs, name }) {
   const ref = kept?.resume?.ref;
   if (!ref) return null;
   const minutes = durationMs > 0 ? Math.round(durationMs / 60000) : kept.resume.minutes;
-  const place = { ref, episode, minutes, name: name || kept.resume.name, at: Date.now() };
+  const place = { ref, episode, code: kept.resume.code, minutes, name: name || kept.resume.name, at: Date.now() };
   const card = { id, title: kept.title, poster: kept.poster };
   const fraction = durationMs > 0 && positionMs >= 0 ? Math.min(1, positionMs / durationMs) : 0;
   if (type === "ended" || fraction >= FINISHED) {
@@ -1492,14 +1613,23 @@ async function tryKeepPlace(type, ref, more) {
   }
 }
 
-// La página del capítulo dice de qué ficha es, su nombre y su carátula. Nunca impide reproducir.
-async function noteStart(asked, html) {
+// La página del capítulo dice de qué ficha es, su nombre y su carátula; si sonó la copia de otro idioma, lo dice la
+// ficha. Nunca impide reproducir. `code` es el idioma de una película que no suena en el de su ficha.
+async function noteStart(asked, html, code) {
+  if (!html) {
+    const sheet = canKeepPlace() && sheetOf(asked);
+    if (!sheet) return;
+    let page = "";
+    try { page = await animePage(sheet.slug, CHECK_WAIT); } catch { /* vale el nombre del enlace */ }
+    await jotStart(asked, placeOf(asked), sheet.slug, infoOf(page, sheet.slug).title, asked.startsWith(MOVIE) ? asked : sheet.slug, code);
+    return;
+  }
   const slug = (/href="[^"]*\/anime\/(\d+\/[^"\/?&]+)"/i.exec(html) || [])[1];
   const heading = /<h1 class="anime-title[^"]*">([\s\S]*?)<\/h1>/i.exec(html);
   if (!slug || !heading) return;
   const movie = asked.startsWith(MOVIE);
   const place = placeOf(movie ? asked : asked.split("@")[0] + "@" + slug.split("/")[0]);
-  await jotStart(asked, place, slug, nameOf(stripTags(heading[1]).replace(CHAPTER_TITLE, "")), movie ? asked : slug);
+  await jotStart(asked, place, slug, nameOf(stripTags(heading[1]).replace(CHAPTER_TITLE, "")), movie ? asked : slug, code);
 }
 
 async function noteEnglish(asked) {
@@ -1508,7 +1638,7 @@ async function noteEnglish(asked) {
   await jotStart(asked, placeOf(asked), slug, title, `en:${tip}:${slug}`);
 }
 
-async function jotStart(asked, place, slug, title, ref) {
+async function jotStart(asked, place, slug, title, ref, code) {
   if (!canKeepPlace()) return;
   const { id, episode } = place || {};
   try {
@@ -1517,7 +1647,7 @@ async function jotStart(asked, place, slug, title, ref) {
     await kino.progress.set({
       id, fraction: 0, done: false, label: placeLabel({ episode }, 0), poster: `${BASE}/covers/${slug.split("/")[0]}.jpg`,
       title: title.slice(0, 200),
-      resume: { ref, episode, at: Date.now(), wait: true },
+      resume: { ref, episode, code, at: Date.now(), wait: true },
     });
   } catch (e) {
     log("seguir viendo: sin anotar", asked, e.code || "", e.message);
@@ -1587,8 +1717,8 @@ async function withHistory(p, entry) {
 function shelfItem(p) {
   const { ref } = p.resume;
   const version = animes.get(Number(p.id))?.versions.find((v) => v.id === Number(p.id));
-  const note = [SPOKEN[p.id.endsWith(ENGLISH_ID) ? "E" : version?.code], p.label].filter(Boolean).join(" · ");
-  return withArt({ id: p.id, ref, kind: ref.startsWith(MOVIE) ? "movie" : "series", title: p.title, poster: p.poster, note, fraction: p.fraction });
+  const note = [SPOKEN[p.id.endsWith(ENGLISH_ID) ? "E" : p.resume.code || version?.code], p.label].filter(Boolean).join(" · ");
+  return withArt({ id: p.id, ref, kind: ref.startsWith(MOVIE) ? "movie" : "series", title: p.title, poster: p.poster, note, fraction: p.fraction, quiet: true });
 }
 
 async function shelfRow() {
@@ -1685,6 +1815,16 @@ function newsDialog(route) {
   };
 }
 
+function languageDialog(arg) {
+  const item = JSON.parse(arg);
+  return {
+    dialog: {
+      title: item.title, body: noticeOf(item),
+      buttons: [{ label: "Ver de todos modos", variant: "primary", event: "abrir", arg }, { label: "Ahora no", variant: "text" }],
+    },
+  };
+}
+
 // ---------- pantalla propia ----------
 const followsFocus = (device, caps) => device === "tv" && caps.includes("immersive") && caps.includes("focusDetails");
 // Una TV sin detalle de foco conserva las filas de Kino.
@@ -1724,6 +1864,8 @@ export async function screen({ state, caps = [], device, insets }) {
 }
 
 export async function screenEvent(event) {
+  if (event.name === "idioma") return languageDialog(event.arg);
+  if (event.name === "abrir") return openTitle(JSON.parse(event.arg));
   if (event.name === "serie") return openTitle({ ...JSON.parse(event.arg), kind: "series" });
   const answer = await answerEvent(event);
   return event.name === "open" ? { ...answer, ...newsDialog(event.route) } : answer;
