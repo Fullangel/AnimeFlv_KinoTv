@@ -586,7 +586,7 @@ test("un capitulo sin video suena en otro idioma, la lista lo dice y se anota en
   const stream = await plugin.resolve("51/ao-no-hako-1@2037");
   assert.equal(stream.label, "Inglés · MegaPlay");
   const { episodes: marked, series } = await plugin.episodes("2037/naruto");
-  assert.match(series.overview, /^El episodio 1 no tiene video en japonés: se reproduce en /);
+  assert.match(series.overview, /^Idiomas: japonés, .*\n\nEl episodio 1 no tiene video en japonés: se reproduce en /);
   assert.match(marked[0].title, /^Episodio 1 \(en (inglés|español latino)\)$/);
   assert.match(marked[0].overview, /^No hay video en japonés: se reproduce en /);
   assert.equal(marked[1].title, "Episodio 2");
@@ -843,4 +843,111 @@ test("un idioma que solo tiene anime-jl.net se ofrece en la ficha, se reproduce 
 test("los otros sitios caidos no impiden reproducir lo de tyanime", async () => {
   fakeKino({ ...NARUTO, ...PLAYED }, { capture: captureX });
   assert.ok((await (await load()).resolve("51/ao-no-hako-1@2037")).url);
+});
+
+// Un MP4 de prueba: cabecera con su altura y duración, y un servidor que tarda lo que se le diga en dar un trozo.
+const be = (n) => String.fromCharCode((n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255);
+function mp4(height, seconds) {
+  const mvhd = "mvhd" + be(0) + be(0) + be(0) + be(1000) + be(seconds * 1000);
+  const tkhd = "tkhd" + "\0".repeat(80) + be(height << 16);
+  const body = "moov" + be(0) + mvhd + tkhd;
+  return (be(8) + "ftyp" + be(body.length + 4) + body).padEnd(65536, "\0");
+}
+function serveVideos(videos) {
+  kino.fetch = ((fetch) => async (url, options) => {
+    const video = videos[url];
+    if (!video) return fetch(url, options);
+    const from = Number(/=(\d+)-/.exec(options.headers.Range)[1]);
+    if (from) {
+      video.probes = (video.probes || 0) + 1;
+      if (video.hangs) throw kinoError("timeout", "lento");
+      await new Promise((done) => setTimeout(done, video.wait || 0));
+    }
+    return { ok: true, status: 206, headers: { "content-range": "bytes 0-1/" + video.size }, base64: () => btoa(from ? "" : mp4(video.height, video.seconds)) };
+  })(kino.fetch);
+}
+const MP4UP = "https://www.mp4upload.com/embed-a.html";
+const YOURUP = "https://www.yourupload.com/embed/b";
+const BYSE = "https://byselapuix.com/e/";
+const byseAsk = (id) => `https://byselapuix.com/api/videos/${id}/embed/details`;
+const inJapanese = (...urls) => ({ ...NARUTO, [BASE + "/episodio/51/ao-no-hako-1"]: LOST, "https://animegratis.net/anime/naruto/episodio-1": gratisPage({ ja: inGroup(...urls) }),
+  [MP4UP]: '<video src="https://v.mp4upload.com/a.mp4">', [YOURUP]: "file: 'https://v.yourupload.com/b.mp4'" });
+const EPISODE = "51/ao-no-hako-1@2037";
+
+test("un servidor lento no se elige si hay otro que va bien, y queda al final de la lista", async () => {
+  const size = 450e6;
+  const slow = { height: 1080, seconds: 1400, size, hangs: true };
+  fakeKino(inJapanese(MP4UP, YOURUP), {});
+  serveVideos({ "https://v.mp4upload.com/a.mp4": slow, "https://v.yourupload.com/b.mp4": { height: 720, seconds: 1400, size: 2e8 } });
+  let plugin = await load();
+  let stream = await plugin.resolve(EPISODE);
+  assert.deepEqual([stream.label, stream.alternatives.map((c) => c.label)], ["YourUpload 720p", ["MP4Upload 1080p"]]);
+  assert.ok(!("seconds" in stream) && !("size" in stream));
+  // Ya se sabe que va lento: no se vuelve a medir.
+  await plugin.resolve(EPISODE);
+  assert.equal(slow.probes, 1);
+  // Si el único directo va lento se busca en los que abren con el navegador; si tampoco, lento es mejor que nada.
+  for (const [capture, label, copies] of [[captureAny, "Byse", ["MP4Upload 1080p"]], [async () => { throw kinoError("timeout", "nada"); }, "MP4Upload 1080p", ["Byse"]]]) {
+    fakeKino(inJapanese(MP4UP, BYSE + "1"), { capture });
+    serveVideos({ "https://v.mp4upload.com/a.mp4": slow });
+    plugin = await load();
+    stream = await plugin.resolve(EPISODE);
+    assert.deepEqual([stream.label, stream.alternatives.map((c) => c.label)], [label, copies]);
+  }
+  // El único que hay no se mide.
+  const only = { ...slow, probes: 0 };
+  fakeKino(inJapanese(MP4UP), {});
+  serveVideos({ "https://v.mp4upload.com/a.mp4": only });
+  assert.equal((await (await load()).resolve(EPISODE)).label, "MP4Upload 1080p");
+  assert.equal(only.probes, 0);
+});
+
+test("la lista de servidores no ofrece archivos borrados, numera los repetidos y deja al final los que fallaron", async () => {
+  const pages = { ...inJapanese(MP4UP, UPN, BYSE + "1", BYSE + "2", BYSE + "3"), [upnAsk("abc")]: 404, [byseAsk(1)]: "{}", [byseAsk(2)]: 404, [byseAsk(3)]: "{}" };
+  const fast = { "https://v.mp4upload.com/a.mp4": { height: 1080, seconds: 1400, size: 4e8 } };
+  const { storage } = fakeKino(pages, { capture: async () => { throw kinoError("timeout", "nada"); } });
+  serveVideos(fast);
+  const plugin = await load();
+  const { alternatives } = await plugin.resolve(EPISODE);
+  assert.deepEqual(alternatives.map((c) => [c.label, c.ref.split("/").pop()]), [["Byse", "1"], ["Byse (2)", "3"]]);
+  await assert.rejects(plugin.resolve(alternatives[0].ref));
+  fakeKino(pages, { storage, capture: captureAny });
+  serveVideos(fast);
+  const again = await (await load()).resolve(EPISODE);
+  assert.deepEqual(again.alternatives.map((c) => c.ref.split("/").pop()), ["3", "1"]);
+  // Si vuelve a responder recupera su lugar.
+  await (await load()).resolve(again.alternatives[1].ref);
+  assert.deepEqual((await (await load()).resolve(EPISODE)).alternatives.map((c) => c.ref.split("/").pop()), ["1", "3"]);
+});
+
+test("el boton de idioma del reproductor abre la ficha de cada idioma", async () => {
+  fakeKino({ ...NARUTO, ...ENGLISH });
+  const plugin = await load();
+  const features = ["loading", "screen"];
+  const tiles = async (ref) => (await plugin.panel({ kind: "episode", ref, title: "Naruto", features })).root.children.map((t) => [t.title, t.onTap?.go.title.ref]);
+  for (const ref of [EPISODE, "plg1:tyanime:" + btoa(JSON.stringify({ r: EPISODE }))]) {
+    assert.deepEqual(await tiles(ref), [["Japonés (sub.)", undefined], ["Español latino", "2546/naruto-latino"], ["Inglés", "en:7:2037/naruto"]]);
+  }
+  assert.deepEqual((await tiles("en:7:2037/naruto:1")).map(([, ref]) => Boolean(ref)), [true, true, false]);
+  const textOf = async (context) => (await plugin.panel(context)).elements[0].text;
+  assert.equal(await textOf({ kind: "episode", ref: EPISODE }), "También está en español latino, inglés. Cámbialo en la ficha del anime.");
+  assert.match(await textOf({ kind: "movie", ref: "pelicula/20/peli" }), /Servidor/);
+  assert.match(await textOf({ kind: "episode", ref: "51/ao-no-hako-1@12", features }), /solo está en japonés/);
+});
+
+test("a un servidor que no respondio hace poco no se le vuelve a esperar", async () => {
+  const pages = inJapanese(YOURUP, BYSE + "1");
+  const { storage } = fakeKino({ ...pages, [YOURUP]: kinoError("timeout", "lento") }, { capture: captureAny });
+  await (await load()).resolve(EPISODE);
+  fakeKino(pages, { storage, capture: captureAny });
+  kino.fetch = ((fetch) => (url, options) => (url === YOURUP ? new Promise(() => {}) : fetch(url, options)))(kino.fetch);
+  const stream = await (await load()).resolve(EPISODE);
+  assert.deepEqual([stream.label, stream.alternatives.map((c) => c.label)], ["Byse", ["YourUpload"]]);
+});
+
+test("si el unico servidor no responde a la primera se intenta otra vez", async () => {
+  let times = 0;
+  fakeKino(inJapanese(BYSE + "1"), { capture: async (url) => { if (!times++) throw kinoError("timeout", "nada"); return captureAny(url); } });
+  assert.equal((await (await load()).resolve(EPISODE)).label, "Byse");
+  assert.equal(times, 2);
 });

@@ -18,6 +18,7 @@
 ## Qué incluye
 
 - **Un anime, todos sus idiomas:** cuando el sitio lo tiene en japonés con subtítulos y doblado al español (latino o castellano), sale una sola vez y el idioma se elige en su ficha. En las películas, el otro idioma aparece en la lista de servidores; si el idioma pedido no tiene video, el plugin avisa antes de reproducir otro, también en los capítulos de una serie.
+- **Botón «Idioma» en el reproductor:** muestra en qué idiomas está la serie y abre la ficha del que elijas.
 - **Sin huecos:** si al sitio le falta el video de un capítulo, se reproduce el mismo capítulo en otro idioma, y la lista lo dice antes de tocarlo. Una película que solo está en otro idioma lo avisa antes de abrirse.
 - **Más servidores, de otros sitios:** cada capítulo se busca también en anime-jl.net y animegratis.net, en el idioma elegido, y se reproduce la copia de mayor resolución que responda. Si tyanime.net no tiene el doblaje latino o castellano y anime-jl.net sí, aparece en el selector de idiomas.
 - **Doblaje al inglés**, de Anikoto, cuando el título lo tiene: aparece en el mismo selector, con los subtítulos disponibles (primero en español) y los tiempos para saltar la intro. Si el doblaje no trae español, se toma de la versión japonesa del mismo servidor cuando los tiempos calzan.
@@ -34,7 +35,7 @@
 - **Fichas** con sinopsis, nota, géneros, año, otros títulos y capítulos disponibles.
 - **Películas** que se reproducen directo desde su ficha; las que el sitio divide en partes se muestran como capítulos.
 - **Portada de respaldo:** si tyanime.net no responde, se muestra la última guardada (hasta 7 días).
-- **Varios servidores de video:** empieza por el de mayor resolución y la muestra junto a su nombre ("MP4Upload 1080p"). Si uno falla, prueba otro.
+- **Varios servidores de video:** empieza por el de mayor resolución y la muestra junto a su nombre ("MP4Upload 1080p"). Antes mide su velocidad: si no alcanza para ver sin cortes, usa otro. Si uno falla, prueba el siguiente. La lista no ofrece los archivos que se sabe borrados y deja al final los servidores lentos o que fallaron hace poco.
 
 No pide cuenta. En los ajustes del plugin puedes elegir el idioma preferido y apagar los avisos.
 
@@ -81,7 +82,7 @@ Para buscar más servidores, el plugin consulta en anime-jl.net y animegratis.ne
 - Uqload puede fallar al conectar con su servidor de video.
 - De muchos animes el sitio solo tiene una versión, y el doblaje puede tener menos episodios que el japonés.
 - El inglés tarda unos 10 segundos en empezar, y solo se ofrece si el título se llama igual en los dos sitios.
-- Kino llama «temporadas» a la lista de idiomas de la ficha.
+- Kino llama «temporadas» a la lista de idiomas de la ficha, y en el celular su botón dice «Temporada 1». Por eso la descripción del anime empieza por sus idiomas.
 - Algunos animes se anuncian en el sitio antes de tener capítulos.
 - Los servidores de otros sitios solo se ofrecen si el anime se llama igual en ellos.
 - Un cambio en tyanime.net, anime-jl.net, animegratis.net o anikoto.cz puede dejar de mostrar contenido hasta que se actualice el plugin.

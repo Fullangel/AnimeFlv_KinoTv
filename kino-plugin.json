@@ -1,7 +1,7 @@
 {
   "id": "tyanime",
   "name": "Nakama",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "apiVersion": 37,
   "entry": "plugin.js",
   "description": "Anime en una sola ficha: elige japonés con subtítulos, español latino, castellano o inglés cuando el título los tiene. Series, películas y OVA, con varios servidores de video, tops por género y recomendaciones de AniList. No pide cuenta. Plugin no oficial.",
@@ -73,6 +73,10 @@
     "label": "Nakama",
     "iconFile": "menu-icon.png",
     "menuOpens": "screen"
+  },
+  "panel": {
+    "label": "Idioma",
+    "icon": "language"
   },
   "color": "#FF5D73",
   "theme": {
@@ -199,6 +203,6 @@
   },
   "signature": {
     "authorKey": "b02f1b9abe04f2d9fd8e75a97044cf25e399cb5bb2c5ec4e875c6666e307a5a6",
-    "value": "dd778d83a7d2af2878d2dc1c38084afdcb69a523b924a6be289e773061fb3f17b38a3aa94eaae0d026ef200a2aac42d666ece4cd18cfef298c673e46ba43d402"
+    "value": "942beb0a96a4accbfce6835611da5e68acccb20b106e0d50c92916af026552c34c58d80526cb4c428363cbf695b00ce05b1d62858d3a3f1eafc4c9f523a00f0e"
   }
 }

@@ -646,23 +646,55 @@ export const episodes = guarded("episodes", async (ref) => {
   const [[shown, { html, list }], english, dubs] = await Promise.all([
     firstWithChapters(wanted, others), asked.tip ? { tip: asked.tip } : findEnglish(wanted), dubSheets(wanted, false).catch(() => []),
   ]);
-  const versions = (animes.get(shown.id)?.versions || [{ id: shown.id, slug: shown.slug, code: codeOfSlug(shown.slug) }])
-    .filter((v) => v.id === shown.id || (v !== wanted && !NO_VIDEO.has(v.id)))
-    .map((v) => ({ id: String(v.id), ref: v.slug, title: LANGUAGES[v.code], current: !apart && v.id === shown.id }));
-  versions.push(...missingCodes(shown, dubs).map((code) => ({
-    id: mainOf(shown).id + "-" + code, ref: `jl:${code}:${mainOf(shown).slug}`, title: LANGUAGES[code], current: asked.dub === code,
-  })));
-  if (english) {
-    const main = mainOf(shown);
-    versions.push({ id: main.id + ENGLISH_ID, ref: `en:${english.tip}:${main.slug}`, title: LANGUAGES.E, current: Boolean(asked.tip) });
-  }
+  const versions = languagesOf(shown, asked, dubs, english, wanted);
   const lacking = apart ? "" : markLacking(list, shown, english);
   const series = await infoWithArt(html, shown.slug, false);
   if (lacking) series.overview = [lacking, series.overview].filter(Boolean).join("\n\n");
   if (shown !== wanted) series.overview = [`Todavía no hay capítulos en ${SAID[wanted.code]}: se muestran en ${SAID[shown.code]}.`, series.overview].filter(Boolean).join("\n\n");
+  // En el celular el selector solo dice «Temporada 1»: sin esta línea no se sabe que ahí están los idiomas.
+  if (versions.length > 1) series.overview = [`Idiomas: ${versions.map((v) => SAID[v.code]).join(", ")}. Cámbialo ${kino.device === "tv" ? "junto a los episodios" : "tocando «Temporada»"}.`, series.overview].filter(Boolean).join("\n\n");
   return {
     series, episodes: list,
-    ...(versions.length > 1 ? { seasons: versions.map(({ current, ...v }) => (current ? { ...v, current } : v)) } : {}),
+    ...(versions.length > 1 ? { seasons: versions.map(({ current, code, ...v }) => (current ? { ...v, current } : v)) } : {}),
+  };
+});
+
+// Los idiomas de un anime, con la ficha de cada uno; `asked` es la que se abrió y `shown` la del sitio que la respalda.
+function languagesOf(shown, asked, dubs, english, wanted) {
+  const apart = asked.tip || asked.dub;
+  const main = mainOf(shown);
+  const versions = (animes.get(shown.id)?.versions || [{ id: shown.id, slug: shown.slug, code: codeOfSlug(shown.slug) }])
+    .filter((v) => v.id === shown.id || (v !== wanted && !NO_VIDEO.has(v.id)))
+    .map((v) => ({ id: String(v.id), ref: v.slug, code: v.code, current: !apart && v.id === shown.id }));
+  versions.push(...missingCodes(shown, dubs).map((code) => ({ id: main.id + "-" + code, ref: `jl:${code}:${main.slug}`, code, current: asked.dub === code })));
+  if (english) versions.push({ id: main.id + ENGLISH_ID, ref: `en:${english.tip}:${main.slug}`, code: "E", current: Boolean(asked.tip) });
+  return versions.map((v) => ({ ...v, title: LANGUAGES[v.code] }));
+}
+
+// Botón «Idioma» del reproductor. Cada idioma abre su ficha: la lista de capítulos que Kino pinta en un panel es siempre la
+// de la serie que suena, aunque se le pida otra.
+export const panel = tracked("panel", async (context) => {
+  const ref = ownRef(context.ref) || "";
+  const only = (text) => ({ title: "Idioma", elements: [{ type: "text", text }] });
+  if (context.kind === "movie") return only("Los idiomas de una película están en el menú «Servidor» del reproductor.");
+  const asked = ENGLISH_REF.test(ref) || DUB_REF.test(ref) ? readRef(ref) : sheetOf(ref);
+  if (!asked) return only("Abre la ficha del anime para ver sus idiomas.");
+  const [english, dubs] = await Promise.all([
+    asked.tip ? { tip: asked.tip } : findEnglish(asked).catch(() => null), dubSheets(asked, false).catch(() => []),
+  ]);
+  const versions = languagesOf(asked, asked, dubs, english, asked);
+  if (versions.length < 2) return only(`Este anime solo está en ${SAID[versions[0].code]}.`);
+  // Con las pantallas de plugins apagadas Kino solo admite el panel sencillo, que no puede abrir una ficha.
+  if (!context.features?.includes("screen")) return only(`También está en ${versions.filter((v) => !v.current).map((v) => SAID[v.code]).join(", ")}. Cámbialo en la ficha del anime.`);
+  const title = (context.title || asked.slug.slice(asked.slug.indexOf("/") + 1).replace(/-/g, " ")).slice(0, 200);
+  return {
+    format: "screen", title: "Idioma",
+    root: {
+      type: "Column", gap: 8, children: versions.map((v) => ({
+        type: "ListTile", key: "idioma-" + v.code, title: LANGUAGES[v.code], subtitle: v.current ? "Lo estás viendo" : "Abrir sus episodios",
+        leading: { type: "Icon", name: v.current ? "check" : "language" }, ...(v.current ? {} : { onTap: { go: { title: { ref: v.ref, kind: "series", id: v.id, title } } } }),
+      })),
+    },
   };
 });
 
@@ -1132,6 +1164,11 @@ const VIDEO_REQUEST = "^[^?#]+(\\.m3u8|\\.mpd|\\.mp4|/master\\.txt)";
 const MAX_CAPTURES = 3;
 // Kino da 75 s para reproducir: pasado esto no se empieza otra captura.
 const CAPTURE_LIMIT = 45 * 1000;
+// Con un servidor lento ya abierto no se busca tanto otro mejor.
+const SLOW_LIMIT = 25 * 1000;
+const MAX_PROBES = 3;
+// Kino admite 60 consultas por llamada.
+const MAX_CHECKS = 8;
 const newTries = () => ({ left: MAX_CAPTURES, started: Date.now() });
 // OK.ru firma sus enlaces para el navegador que abrió la página: se lee y se reproduce con el mismo.
 const BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -1175,23 +1212,56 @@ function trackHeight(bytes) {
   return height;
 }
 
-// `read(offset, length)` da los bytes como texto binario. 0 si no se puede saber.
-async function mp4Height(read) {
+function secondsOf(bytes) {
+  const at = bytes.indexOf("mvhd") + 4;
+  if (at < 4) return 0;
+  const field = at + (bytes.charCodeAt(at) === 1 ? 20 : 12);
+  // La duración de 64 bits lleva su parte alta delante; un capítulo nunca la usa.
+  const length = bytes.charCodeAt(at) === 1 ? field + 8 : field + 4;
+  return length + 4 <= bytes.length && u32(bytes, field) ? u32(bytes, length) / u32(bytes, field) : 0;
+}
+
+// `read(offset, length)` da los bytes como texto binario. Ceros si no se puede saber.
+async function mp4Info(read) {
   try {
     const head = await read(0, HEAD_BYTES);
     const at = moovOffset(head);
-    if (at < 0) return 0;
-    return trackHeight(head.slice(at)) || trackHeight(await read(at, HEAD_BYTES));
+    if (at < 0) return { height: 0, seconds: 0 };
+    let moov = head.slice(at);
+    if (!trackHeight(moov)) moov = await read(at, HEAD_BYTES);
+    return { height: trackHeight(moov), seconds: secondsOf(moov) };
   } catch (e) {
     log("calidad", "sin leer:", e.code || "", e.message);
-    return 0;
+    return { height: 0, seconds: 0 };
   }
 }
 
-async function rangeOf(url, headers, offset, length) {
-  const r = await request(url, { headers: { ...headers, Range: `bytes=${offset}-${offset + length - 1}` }, maxBytes: length, timeoutMs: 5000 });
+async function rangeOf(url, headers, offset, length, timeoutMs = 5000) {
+  const r = await request(url, { headers: { ...headers, Range: `bytes=${offset}-${offset + length - 1}` }, maxBytes: length, timeoutMs });
   if (r.status !== 206) throw kino.error("unavailable", hostOf(url) + " respondio " + r.status);
-  return atob(r.base64());
+  return r;
+}
+
+// Un servidor puede responder bien y dar el video tan despacio que se para. Se baja un trozo del medio y se compara con lo
+// que el video necesita, con margen; sin poder medirlo vale.
+const PROBE_WAIT = 3500;
+const SLOW_TTL = 20 * 60 * 1000;
+const slowServers = new Map();
+async function isSlow({ entry: { server }, stream: { url, headers, height, seconds, size } }) {
+  if (!size) return false;
+  if (Date.now() - (slowServers.get(server.name) ?? -SLOW_TTL) < SLOW_TTL) return true;
+  const needed = (seconds ? (size * 8) / seconds / 1000 : height >= 1080 ? 2500 : 1200) * 1.3;
+  const bytes = Math.round(Math.min(1e6, size / 2, Math.max(2e5, needed * 300)));
+  const started = Date.now();
+  let speed = 0;
+  try {
+    await rangeOf(url, headers, Math.floor(size / 2), bytes, PROBE_WAIT);
+    speed = (bytes * 8) / Math.max(1, Date.now() - started);
+  } catch (e) { if (e.code !== "timeout") return false; }
+  const slow = speed < needed;
+  log("velocidad:", server.name, speed ? Math.round(speed) + " kbps" : "sin terminar", "de", Math.round(needed), slow ? "lento" : "");
+  if (slow) slowServers.set(server.name, Date.now());
+  return slow;
 }
 
 // ---------- servidores que dan el video sin navegador ----------
@@ -1207,15 +1277,20 @@ async function fileStream(url, pattern, referer) {
   if (!m) throw kino.error("not_found", "sin video en " + hostOf(url));
   const video = decodeEntities(m[1]);
   const headers = { Referer: referer };
-  let size = HEAD_BYTES;
-  const height = await mp4Height(async (at, n) => {
-    const bytes = await rangeOf(video, headers, at, n);
-    if (!at) size = bytes.length;
+  let got = HEAD_BYTES;
+  let size = 0;
+  const { height, seconds } = await mp4Info(async (at, n) => {
+    const r = await rangeOf(video, headers, at, n);
+    const bytes = atob(r.base64());
+    if (!at) {
+      got = bytes.length;
+      size = Number(/\/(\d+)$/.exec(r.headers?.["content-range"] || "")?.[1] || 0);
+    }
     return bytes;
   });
   // Sendvid deja un clip de unos 36 KB en lugar de lo que borró: un capítulo nunca cabe entero en la cabecera.
-  if (size < HEAD_BYTES) throw kino.error("not_found", "video borrado en " + hostOf(url));
-  return { url: video, mime: "video/mp4", headers, height };
+  if (got < HEAD_BYTES) throw kino.error("not_found", "video borrado en " + hostOf(url));
+  return { url: video, mime: "video/mp4", headers, height, seconds, size };
 }
 
 const OK_HEIGHTS = { mobile: 144, lowest: 240, low: 360, sd: 480, hd: 720, full: 1080, quad: 1440, ultra: 2160 };
@@ -1291,7 +1366,7 @@ async function megaStream(url) {
   const head = await part(0, 16);
   const mkv = head.startsWith("\x1a\x45\xdf\xa3");
   if (!mkv && head.slice(4, 8) !== "ftyp") throw kino.error("not_found", "archivo de mega ilegible");
-  return { source: "plugin", handle: id + "#" + secret, size, mime: mkv ? "video/x-matroska" : "video/mp4", height: mkv ? 0 : await mp4Height(part) };
+  return { source: "plugin", handle: id + "#" + secret, size, mime: mkv ? "video/x-matroska" : "video/mp4", height: mkv ? 0 : (await mp4Info(part)).height };
 }
 
 // ---------- servidores que arman el video con sus scripts ----------
@@ -1308,8 +1383,8 @@ async function assertAlive(url) {
   if (r.status === 404 || r.status === 410 || deleted) throw kino.error("not_found", "archivo borrado");
 }
 
-async function captureStream(url, timeoutMs = 18000) {
-  await assertAlive(url);
+async function captureStream(url, timeoutMs = 18000, check = assertAlive) {
+  await check(url);
   const host = hostOf(url);
   const started = Date.now();
   let page;
@@ -1327,14 +1402,17 @@ async function captureStream(url, timeoutMs = 18000) {
   return { ...first, alternatives: rest };
 }
 
-// Su página pregunta primero a dónde llevar; si el archivo ya no está, se sabe sin esperar a la captura.
-async function upnStream(url) {
-  const host = hostOf(url);
-  const file = encodeURIComponent(url.split("#")[1] || "");
-  const r = await request(`https://${host}/api/public/resolve?file1=${file}&host=${host}`, { headers: { Referer: url.split("#")[0] }, timeoutMs: 6000 });
+// Estos servidores dicen si el archivo existe sin abrir el navegador: así no se ofrece uno borrado ni se espera por él.
+const checkedBy = (askOf) => (url) => remember("existe " + url, async () => {
+  let r;
+  try { r = await request(askOf(url), { headers: { Referer: url.split("#")[0] }, timeoutMs: 4000 }); }
+  catch { return []; }
   if (r.status === 404) throw kino.error("not_found", "archivo borrado");
-  return captureStream(url, 22000);
-}
+  return [true];
+});
+const upnCheck = checkedBy((url) => `https://${hostOf(url)}/api/public/resolve?file1=${encodeURIComponent(url.split("#")[1] || "")}&host=${hostOf(url)}`);
+const byseCheck = checkedBy((url) => `https://${hostOf(url)}/api/videos/${url.split(/[?#]/)[0].split("/").filter(Boolean).pop()}/embed/details`);
+const uqloadCheck = (url) => remember("existe " + url, async () => { await assertAlive(url); return [true]; });
 
 // Byse cambia de dominio a menudo; tarda unos 20 segundos en entregar el video.
 const BYSE = ["byselapuix.com", "bysezoxexe.com", "bysesukior.com", "bysekoze.com", "bysetayico.com", "byseraguci.com", "bysevepoin.com"];
@@ -1347,21 +1425,41 @@ const SERVERS = [
   { host: "sendvid.com", name: "Sendvid", way: "direct", open: (url) => fileStream(url, /<source\b[^>]*\bsrc="(https:[^"]+)"/i, "https://sendvid.com/") },
   { host: "mega.nz", name: "MEGA", way: "mega", open: megaStream },
   { host: "playnixes.com", name: "Playnixes", way: "capture", open: (url) => captureStream(url) },
-  { host: "animeav1.uns.bio", hosts: ["anime.upns.pro"], name: "UPNShare", way: "capture", open: upnStream },
-  { host: BYSE[0], hosts: BYSE, name: "Byse", way: "capture", open: (url) => captureStream(url, 25000) },
+  { host: "animeav1.uns.bio", hosts: ["anime.upns.pro"], name: "UPNShare", way: "capture", check: upnCheck, open: (url) => captureStream(url, 22000, upnCheck) },
+  { host: BYSE[0], hosts: BYSE, name: "Byse", way: "capture", check: byseCheck, open: (url) => captureStream(url, 25000, byseCheck) },
   // Uqload va al final: en la app abrió la página, pero falló la conexión con su servidor de video (causa sin conocer).
-  { host: "uqload.vc", name: "Uqload", way: "capture", open: (url) => captureStream(url) },
-  { host: "uqload.cx", name: "Uqload", way: "capture", open: (url) => captureStream(url) },
+  { host: "uqload.vc", name: "Uqload", way: "capture", check: uqloadCheck, open: (url) => captureStream(url, 18000, uqloadCheck) },
+  { host: "uqload.cx", name: "Uqload", way: "capture", check: uqloadCheck, open: (url) => captureStream(url, 18000, uqloadCheck) },
 ];
 
 const serverOf = (url) => SERVERS.find((s) => s.host === hostOf(url) || s.hosts?.includes(hostOf(url)));
 
-async function openServer(server, url) {
-  const { height, ...stream } = await server.open(url);
+async function openServer(server, url, measured) {
+  const { height, seconds, size, ...stream } = await server.open(url);
   return {
     ...stream, height: height || 0, label: height ? `${server.name} ${height}p` : server.name,
-    ...(height ? { media: { video: { height } } } : {}),
+    ...(height ? { media: { video: { height } } } : {}), ...(measured ? { seconds, size } : {}),
   };
+}
+
+// Los que no respondieron hace poco van al final de la lista: el archivo existe, pero puede volver a tardar.
+const TROUBLE_KEY = "fallos";
+const TROUBLE_TTL = 60 * 60 * 1000;
+const MAX_TROUBLE = 40;
+const recentTrouble = () => Object.fromEntries(Object.entries(readKept(TROUBLE_KEY)).filter(([, at]) => Date.now() - at < TROUBLE_TTL));
+function noteTrouble(url, failed) {
+  const { [url]: before, ...others } = recentTrouble();
+  if (failed || before) keep(TROUBLE_KEY, Object.fromEntries([...Object.entries(others), ...(failed ? [[url, Date.now()]] : [])].slice(-MAX_TROUBLE)));
+}
+
+// Varios archivos del mismo servidor se distinguen por su número.
+function numbered(streams) {
+  const seen = new Map();
+  return streams.map((s) => {
+    const n = (seen.get(s.label) || 0) + 1;
+    seen.set(s.label, n);
+    return n > 1 ? { ...s, label: s.label + " (" + n + ")" } : s;
+  });
 }
 
 function finish({ height, ...stream }, copies) {
@@ -1397,8 +1495,14 @@ async function openCopy(copy) {
   const [, code, url] = /^(?:([A-Z]?)\|)?(.*)$/.exec(copy);
   const server = url.startsWith("en:") ? ENGLISH_SERVER : serverOf(url);
   if (!server) throw failure("unsupported", "servidor no admitido: " + hostOf(url));
-  try { return named(finish(await openServer(server, url), []), code); }
-  catch (e) { throw failure(videoNotice([e]), server.name + ": " + (e.code || "") + " " + e.message); }
+  try {
+    const stream = named(finish(await openServer(server, url), []), code);
+    noteTrouble(url, false);
+    return stream;
+  } catch (e) {
+    noteTrouble(url, true);
+    throw failure(videoNotice([e]), server.name + ": " + (e.code || "") + " " + e.message);
+  }
 }
 
 const named = (stream, code) => (SPOKEN[code] || code === "J" ? { ...stream, label: (SPOKEN[code] || "Japonés") + " · " + stream.label } : stream);
@@ -1579,48 +1683,86 @@ async function playSet(asked, { code, entries }, others, errors, tries) {
   };
   const answer = (stream, copies) => {
     const { label, alternatives, ...rest } = finish(stream, []);
-    const own = alternatives.map((c) => named(c, code));
-    return { ...rest, label: named({ label }, code).label, alternatives: [...own, ...copies, ...others].slice(0, 8) };
+    const own = alternatives.slice(0, 1).map((c) => named(c, code));
+    const [first, ...list] = numbered([named({ label }, code), ...own, ...copies, ...others].slice(0, 9));
+    return { ...rest, label: first.label, alternatives: list };
   };
+
+  // Mientras abren los directos se descartan los archivos borrados de los demás.
+  const trouble = recentTrouble();
+  const gone = new Set();
+  const checks = Promise.all(by("capture").slice(0, MAX_CHECKS).map(async (entry) => {
+    try { await entry.server.check?.(entry.url); }
+    catch (e) { gone.add(entry); failed(entry, e); }
+  }));
 
   // Los directos se abren a la vez y gana el de mejor calidad; a igual calidad, el orden de SERVERS. Con uno en 1080p no
   // se espera a los lentos: quedan como copias.
   const waiting = new Set(by("direct"));
   const done = [];
   await new Promise((ready) => {
-    if (!waiting.size) ready();
+    // A un servidor que hace poco no respondió no se le espera: si contesta a tiempo, se usa.
+    const settled = () => ![...waiting].some((e) => !trouble[e.server.name]) || done.some((o) => o.stream.height >= 1080);
     for (const entry of [...waiting]) {
-      openServer(entry.server, entry.url).then((stream) => done.push({ entry, stream }), (e) => failed(entry, e)).then(() => {
+      openServer(entry.server, entry.url, true).then((stream) => {
+        done.push({ entry, stream });
+        if (trouble[entry.server.name]) noteTrouble(entry.server.name, false);
+      }, (e) => {
+        failed(entry, e);
+        if (e.code === "timeout") noteTrouble(entry.server.name, true);
+      }).then(() => {
         waiting.delete(entry);
-        if (!waiting.size || done.some((o) => o.stream.height >= 1080)) ready();
+        if (settled()) ready();
       });
     }
+    if (settled()) ready();
   });
-  const opened = entries.map((entry) => done.find((o) => o.entry === entry)).filter(Boolean).sort((a, b) => b.stream.height - a.stream.height);
-  if (opened.length) {
-    const [best, ...rest] = opened;
-    return answer(best.stream, [...rest.map((o) => lazy(o.entry, o.stream.label)), ...[...waiting].map((e) => lazy(e)), ...by("capture").map((e) => lazy(e))]);
+  await checks;
+  const captures = by("capture").filter((e) => !gone.has(e)).sort((a, b) => Boolean(trouble[a.url]) - Boolean(trouble[b.url]));
+  const opened = () => entries.map((entry) => done.find((o) => o.entry === entry)).filter(Boolean).sort((a, b) => b.stream.height - a.stream.height);
+  const slow = new Set();
+  const bare = ({ seconds, size, ...stream }) => stream;
+  // Primero lo que va bien; después lo lento, lo que falló hace poco y lo que aún no responde.
+  const copiesBut = (used) => {
+    const left = opened().filter((o) => o.entry !== used).map((o) => [slow.has(o), lazy(o.entry, o.stream.label)]);
+    const rest = captures.filter((e) => e !== used).map((e) => [Boolean(trouble[e.url]), lazy(e)]);
+    return [...left, ...rest].sort((a, b) => a[0] - b[0]).map(([, copy]) => copy).concat([...waiting].map((e) => lazy(e)));
+  };
+
+  for (let i = 0; i < MAX_PROBES; i++) {
+    const best = opened().find((o) => !slow.has(o));
+    if (!best) break;
+    // Sin otro a donde ir no hace falta medirlo.
+    if ((opened().length > 1 || captures.length) && await isSlow(best)) slow.add(best);
+    else return answer(bare(best.stream), copiesBut(best.entry));
   }
 
   // Kino no admite copias alternativas junto a un video servido por `read`: MEGA va solo.
-  for (const entry of by("mega")) {
+  if (!slow.size) for (const entry of by("mega")) {
     try {
       const { height, ...stream } = await openServer(entry.server, entry.url);
       return named(stream, code);
     } catch (e) { failed(entry, e); }
   }
 
-  const captures = by("capture");
-  for (const [i, entry] of captures.entries()) {
-    if (tries.left <= 0 || Date.now() - tries.started > CAPTURE_LIMIT) break;
-    try { return answer(await openServer(entry.server, entry.url), captures.slice(i + 1).map((e) => lazy(e))); }
-    catch (e) {
+  // Byse falla a ratos y en la segunda vez abre: si es el único, se insiste.
+  for (const entry of captures.length === 1 && !slow.size ? [...captures, ...captures] : captures) {
+    if (tries.left <= 0 || Date.now() - tries.started > (slow.size ? SLOW_LIMIT : CAPTURE_LIMIT)) break;
+    try {
+      const stream = await openServer(entry.server, entry.url);
+      noteTrouble(entry.url, false);
+      return answer(stream, copiesBut(entry));
+    } catch (e) {
       failed(entry, e);
       if (e.code === "browser_unavailable" || e.code === "not_allowed") break;
+      noteTrouble(entry.url, true);
+      trouble[entry.url] = Date.now();
       if (e.code !== "not_found") tries.left--;
     }
   }
-  return null;
+  // Lento es mejor que nada.
+  const [last] = opened();
+  return last ? answer(bare(last.stream), copiesBut(last.entry)) : null;
 }
 
 // ---------- tops y recomendaciones, de AniList ----------
