@@ -62,10 +62,11 @@ test("la portada se guarda y se reutiliza mientras es reciente", async () => {
   const rows = await (await load()).home();
   assert.deepEqual(rows.map((r) => r.id), ["episodios", "animes"]);
   assert.deepEqual(await (await load()).home(), JSON.parse(JSON.stringify(rows)));
-  assert.equal(requests.length, 4);
+  // La portada, tres listas y la comprobación del único título agregado que no está entre los episodios.
+  assert.equal(requests.length, 5);
   age(storage, 11 * MINUTE);
   await (await load()).home();
-  assert.equal(requests.length, 8);
+  assert.equal(requests.length, 10);
 });
 
 test("los destacados salen de los ultimos episodios, nunca de un anime sin capitulos", async () => {
@@ -314,9 +315,38 @@ test("una pelicula ofrece los demas idiomas como copias, sin su calidad", async 
   };
   assert.deepEqual(await play(), { url: "https://cdn.x/jp.m3u8", label: "Japonés · Habetar", copies: ["Latino · Habetar"], again: "Latino · Habetar" });
   assert.equal((await play(undefined, "pelicula/3209/el-viaje-de-chihiro-latino")).url, "https://cdn.x/es.m3u8");
-  // Sin video en un idioma se reproduce el otro.
+  // Sin video en el idioma pedido se avisa cuál hay, y solo al volver a tocar se reproduce.
   pages[embeds[2098]] = 404;
-  assert.equal((await play()).url, "https://cdn.x/es.m3u8");
+  const { storage } = fakeKino(pages, { capture });
+  await assert.rejects((await load()).resolve(JAPANESE), (e) => e.userMessage === "Esta película no tiene video disponible en japonés. Vuelve a tocar Reproducir para verla en español latino." && e.userMessage.length <= 160);
+  fakeKino(pages, { capture, storage });
+  const again = await (await load()).resolve(JAPANESE);
+  assert.deepEqual([again.url, again.label], ["https://cdn.x/es.m3u8", "Latino · Habetar"]);
+  // El permiso vale para ese título y por un rato.
+  storage.set("otroidioma", JSON.stringify({ ...JSON.parse(storage.get("otroidioma")), at: Date.now() - 7 * 60 * MINUTE }));
+  await assert.rejects((await load()).resolve(JAPANESE), (e) => /Vuelve a tocar/.test(e.userMessage));
+});
+
+test("un doblaje sin video no se anuncia ni se abre de primero", async () => {
+  const LATIN = card(6448, "bishoujo-senshi-sailor-moon-r-the-movie-latino", "Bishoujo Senshi Sailor Moon R: The Movie Latino", "Película");
+  fakeKino({ [directory("q=sailor")]: LATIN, [directory("genero%5B%5D=Latino-Espa%C3%B1ol")]: LATIN + card(2546, "naruto-latino", "Naruto latino") });
+  const plugin = await load();
+  assert.deepEqual((await plugin.search({ q: "sailor" }))[0].badges, ["Película"]);
+  assert.deepEqual((await plugin.browse("espanol")).items.map((i) => i.id), ["2546"]);
+});
+
+test("una serie doblada sin capitulos abre otro idioma y lo dice", async () => {
+  fakeKino({ ...NARUTO, [BASE + "/anime/2546/naruto-latino"]: animePage([]) });
+  const { series, episodes, seasons } = await (await load()).episodes("2546/naruto-latino");
+  assert.equal(episodes[0].ref, "51/ao-no-hako-1@2037");
+  assert.match(series.overview, /^Todavía no hay capítulos en español latino: se muestran en japonés\./);
+  assert.equal(seasons, undefined);
+});
+
+test("lo agregado sin capitulos no sale en la portada", async () => {
+  fakeKino({ [BASE]: FRONT, [BASE + "/anime/11/otra"]: animePage([]) });
+  const rows = await (await load()).home();
+  assert.deepEqual(rows.find((r) => r.id === "animes").items.map((i) => i.id), ["20"]);
 });
 
 // ---------- pantallas ----------

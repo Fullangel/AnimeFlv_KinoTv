@@ -151,6 +151,7 @@ const coverOf = (html) => (/<img[^>]*src="([^"]*\/covers\/[^"]*)"/i.exec(html) |
 // ---------- idiomas ----------
 // "I" es lo que tyanime rotula en inglés, casi siempre subtítulos; "E" es el doblaje al inglés de Anikoto.
 const LANGUAGES = { J: "Japonés (sub.)", L: "Español latino", C: "Español castellano", I: "Japonés (sub. inglés)", E: "Inglés" };
+const SAID = { J: "japonés", L: "español latino", C: "español castellano", I: "japonés con subtítulos en inglés", E: "inglés" };
 const SPOKEN = { L: "Latino", C: "Castellano", I: "Inglés", E: "Inglés" };
 const SUFFIX = { L: "-latino", C: "-castellano", I: "-sub-ingles" };
 const ORDERS = { japones: "JLCI", latino: "LCJI", castellano: "CLJI" };
@@ -161,6 +162,8 @@ const codeOf = (title) => (LANGUAGE_NAME.exec(title)?.[1][0] || "").toUpperCase(
 
 // Kino abre una película sin lista de capítulos. Estas del sitio traen varias partes: siguen como serie para no perderlas.
 const MULTIPART = new Set([682, 736, 761, 799, 1174, 1371, 1638, 2122, 2242, 2549, 2575, 2608, 2758, 2771, 3043, 3118, 3218, 3340, 3343, 3429, 3482, 3515, 3567, 3568, 3776, 3804, 3805, 3806, 3807, 3808, 3896, 3981, 4070, 4094, 4255, 4484, 4485, 4615, 4655, 4746, 5001, 5249, 5256, 5270, 5358, 5523, 5576, 5786, 5866]);
+// Fichas de un idioma que el sitio publica sin un video que el plugin pueda abrir; la rehace scripts/sin-video.mjs.
+const NO_VIDEO = new Set([413, 2671, 2796, 3002, 3176, 3344, 3348, 3350, 3688, 3703, 4136, 4952, 5048, 5516, 6439, 6448, 6449]);
 const MOVIE = "pelicula/";
 const ENGLISH_REF = /^en:(\d+):(\d+\/[^:|]+)/;
 
@@ -194,7 +197,7 @@ function preferred() {
 
 function byPreference(versions) {
   const order = ORDERS[preferred()];
-  return [...versions].sort((a, b) => order.indexOf(a.code) - order.indexOf(b.code));
+  return [...versions].sort((a, b) => NO_VIDEO.has(a.id) - NO_VIDEO.has(b.id) || order.indexOf(a.code) - order.indexOf(b.code));
 }
 
 // Versiones de una ficha: primero la pedida y después las demás, por preferencia.
@@ -212,7 +215,7 @@ const animeId = (id) => animes.get(Number(id))?.versions[0].id ?? Number(id);
 const isMovie = (id, type) => /^pel[ií]cula$/i.test(type || "") && !MULTIPART.has(Number(id));
 
 function spokenIn(versions) {
-  const codes = versions.map((v) => v.code);
+  const codes = versions.filter((v) => !NO_VIDEO.has(v.id)).map((v) => v.code);
   return codes.includes("L") && codes.includes("C") ? "Español" : SPOKEN[codes.find((c) => SPOKEN[c])];
 }
 
@@ -258,6 +261,8 @@ function parseAnimes(html, exact) {
   for (const article of articlesOf(html)) {
     const slug = (/href="[^"]*\/anime\/(\d+\/[^"\/]+)"/i.exec(article) || [])[1];
     const heading = /<h3 class="title">([\s\S]*?)<\/h3>/i.exec(article);
+    // En la lista de doblados no se anuncia un doblaje que no se puede ver.
+    if (exact && NO_VIDEO.has(parseInt(slug, 10))) continue;
     if (slug && heading) items.push(itemOf({ slug, title: stripTags(heading[1]), type: typeOf(article), poster: coverOf(article) }, exact));
   }
   return uniqueItems(items);
@@ -327,6 +332,7 @@ function withArt(item) {
 const SITE_WAIT = 8000;
 const LISTS_WAIT = 6000;
 const CHECK_WAIT = 4000;
+const ADDED_WAIT = 2500;
 const PAGE_TTL = 10 * 60 * 1000;
 const STALE_TTL = 60 * 1000;
 const FRONT_KEY = "portada2";
@@ -383,7 +389,10 @@ async function frontPage(siteWait = SITE_WAIT, listsWait = LISTS_WAIT) {
   try {
     const own = readSite(await getHtml(BASE, siteWait));
     const chapters = own.filter((r) => r.id === "episodios");
-    const front = { at: Date.now(), idioma: preferred(), rows: [...chapters, ...(await lists).filter(Boolean), ...own.filter((r) => r.id !== "episodios")] };
+    const added = own.filter((r) => r.id !== "episodios");
+    const empty = emptyOf(added.flatMap((r) => r.items), new Set(chapters.flatMap((r) => r.items.map((i) => i.id))), ADDED_WAIT);
+    const rows = [...chapters, ...(await lists).filter(Boolean), ...added];
+    const front = { at: Date.now(), idioma: preferred(), rows: withoutEmpty(rows, await empty) };
     keepFront(front);
     return front;
   } catch (e) {
@@ -536,19 +545,34 @@ async function chaptersOf({ slug, id, tip }, wait) {
   return { html, list };
 }
 
+// La versión pedida o, si el sitio la publicó sin capítulos, la primera que tenga.
+async function firstWithChapters(wanted, others) {
+  try { return [wanted, await chaptersOf(wanted, SITE_WAIT)]; }
+  catch (e) {
+    if (e.code !== "not_found") throw e;
+    for (const other of others) {
+      try { return [other, await chaptersOf(other, SITE_WAIT)]; } catch { /* se prueba el siguiente idioma */ }
+    }
+    throw e;
+  }
+}
+
 // Kino pinta `seasons` como un selector en la ficha: aquí son los idiomas del anime.
 export const episodes = guarded(async (ref) => {
   const asked = readRef(ref);
-  const [shown] = asked.tip ? [asked] : versionsOf(ref);
-  const [{ html, list }, english] = await Promise.all([chaptersOf(shown, SITE_WAIT), asked.tip ? { tip: asked.tip } : findEnglish(shown)]);
-  const versions = [...(animes.get(shown.id)?.versions || [{ id: shown.id, slug: shown.slug, code: codeOfSlug(shown.slug) }])]
+  const [wanted, ...others] = asked.tip ? [asked] : versionsOf(ref);
+  const [[shown, { html, list }], english] = await Promise.all([firstWithChapters(wanted, others), asked.tip ? { tip: asked.tip } : findEnglish(wanted)]);
+  const versions = (animes.get(shown.id)?.versions || [{ id: shown.id, slug: shown.slug, code: codeOfSlug(shown.slug) }])
+    .filter((v) => v.id === shown.id || (v !== wanted && !NO_VIDEO.has(v.id)))
     .map((v) => ({ id: String(v.id), ref: v.slug, title: LANGUAGES[v.code], current: !asked.tip && v.id === shown.id }));
   if (english) {
     const main = mainOf(shown);
     versions.push({ id: main.id + ENGLISH_ID, ref: `en:${english.tip}:${main.slug}`, title: LANGUAGES.E, current: Boolean(asked.tip) });
   }
+  const series = await infoWithArt(html, shown.slug);
+  if (shown !== wanted) series.overview = [`Todavía no hay capítulos en ${SAID[wanted.code]}: se muestran en ${SAID[shown.code]}.`, series.overview].filter(Boolean).join("\n\n");
   return {
-    series: await infoWithArt(html, shown.slug), episodes: list,
+    series, episodes: list,
     ...(versions.length > 1 ? { seasons: versions.map(({ current, ...v }) => (current ? { ...v, current } : v)) } : {}),
   };
 });
@@ -975,6 +999,24 @@ async function movieCopies(ref) {
   return good;
 }
 
+// Nunca se cambia de idioma sin avisar: la primera vez se dice cuál hay y solo al volver a tocar se reproduce.
+const SWITCH_KEY = "otroidioma";
+const SWITCH_TTL = 6 * 60 * 60 * 1000;
+
+function agreedCode(ref) {
+  try {
+    const kept = JSON.parse(kino.storage.get(SWITCH_KEY));
+    return kept.ref === ref && Date.now() - kept.at < SWITCH_TTL ? kept.code : "";
+  } catch { return ""; /* sin aviso anterior */ }
+}
+
+function otherLanguage(ref, wanted, code) {
+  kino.storage.set(SWITCH_KEY, JSON.stringify({ ref, code, at: Date.now() }));
+  return kino.error("not_found", `película sin video en ${wanted}; hay en ${code}`, {
+    userMessage: `Esta película no tiene video disponible en ${SAID[wanted]}. Vuelve a tocar Reproducir para verla en ${SAID[code]}.`,
+  });
+}
+
 export const resolve = guarded(async (asked) => {
   const bar = asked.indexOf("|");
   if (bar !== -1) return openCopy(asked.slice(bar + 1));
@@ -984,10 +1026,16 @@ export const resolve = guarded(async (asked) => {
     return stream;
   }
   const movie = asked.startsWith(MOVIE);
-  const sets = movie ? await movieCopies(asked) : [await chapterCopies(asked, "")];
+  const all = movie ? await movieCopies(asked) : [await chapterCopies(asked, "")];
+  const [first] = movie ? versionsOf(asked) : [];
+  const wanted = first && (first.code || codeOfSlug(first.slug));
+  const agreed = movie && agreedCode(asked);
+  // Con el cambio ya avisado se va directo a ese idioma.
+  const sets = all.slice(Math.max(0, all.findIndex((s) => s.code && s.code === agreed)));
   const errors = [];
   const tries = { left: MAX_CAPTURES };
   for (const [i, set] of sets.entries()) {
+    if (set.code && set.code !== wanted && set.code !== agreed) throw otherLanguage(asked, wanted, set.code);
     // Las copias de otro idioma van sin su calidad: Kino baja solo a una más ligera y no debe cambiar el audio.
     const others = sets.slice(i + 1).flatMap((s) => s.entries.filter((e) => e.server.way !== "mega").map((e) => lazyCopy(asked, s.code, e)));
     const stream = await playSet(asked, set, others, errors, tries);
@@ -1054,10 +1102,19 @@ const tabOf = (value) => (TABS.some((t) => t.id === value) ? value : "inicio");
 const pages = new Map();
 
 // El sitio anuncia títulos antes de tener su video. Si la página no responde se da por bueno.
-async function isEmpty({ ref }) {
+async function isEmpty({ ref }, wait) {
   const { slug, id } = readRef(ref);
-  try { return !episodesIn(await animePage(slug, CHECK_WAIT), id).length; } catch { return false; }
+  try { return !episodesIn(await animePage(slug, wait), id).length; } catch { return false; }
 }
+
+// Ids de los títulos sin capítulos; los de `known` se sabe que tienen.
+async function emptyOf(items, known = new Set(), wait = CHECK_WAIT) {
+  const doubtful = items.filter((i) => !known.has(i.id)).slice(0, 12);
+  const checks = await Promise.all(doubtful.map((i) => isEmpty(i, wait)));
+  return new Set(doubtful.filter((_, i) => checks[i]).map((i) => i.id));
+}
+
+const withoutEmpty = (rows, empty) => rows.map((row) => ({ ...row, items: row.items.filter((i) => !empty.has(i.id)) })).filter((row) => row.items.length);
 
 async function listsOf(tab) {
   const { label } = TABS.find((t) => t.id === tab);
@@ -1068,10 +1125,7 @@ async function listsOf(tab) {
   ]);
   if (!main) throw failure("unreadable", "lista vacía: " + tab);
   // Lo más nuevo es lo que puede venir sin capítulos, y es lo que se destaca: se comprueba lo que se ve primero.
-  const first = main.items.slice(0, ROW_CARDS);
-  const checks = await Promise.all(first.map(isEmpty));
-  const empty = new Set(first.filter((_, i) => checks[i]).map((i) => i.id));
-  const rows = [main, ...others.filter(Boolean)].map((row) => ({ ...row, items: row.items.filter((i) => !empty.has(i.id)) })).filter((row) => row.items.length);
+  const rows = withoutEmpty([main, ...others.filter(Boolean)], await emptyOf(main.items.slice(0, ROW_CARDS)));
   if (!rows.length) throw failure("unreadable", "lista sin títulos con video: " + tab);
   return { rows, stars: rows[0].items, ttl: PAGE_TTL };
 }

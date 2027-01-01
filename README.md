@@ -17,7 +17,7 @@
 
 ## Qué incluye
 
-- **Un anime, todos sus idiomas:** cuando el sitio lo tiene en japonés con subtítulos y doblado al español (latino o castellano), sale una sola vez y el idioma se elige en su ficha. En las películas, el otro idioma aparece en la lista de servidores.
+- **Un anime, todos sus idiomas:** cuando el sitio lo tiene en japonés con subtítulos y doblado al español (latino o castellano), sale una sola vez y el idioma se elige en su ficha. En las películas, el otro idioma aparece en la lista de servidores; si el idioma pedido no tiene video, el plugin avisa antes de reproducir otro.
 - **Doblaje al inglés**, de Anikoto, cuando el título lo tiene: aparece en el mismo selector, con los subtítulos disponibles (primero en español) y los tiempos para saltar la intro.
 - **Portada propia** con destacados y pestañas: Inicio, En español, Películas y En emisión.
 - **Seguir viendo**, con el episodio y el tiempo que falta.
@@ -93,6 +93,7 @@ node sdk/run.mjs . episodes 6029/fudanshi-koukou-seikatsu  # capítulos de un an
 node sdk/run.mjs . resolve 92242/fudanshi-koukou-seikatsu-1   # video de un capítulo
 node sdk/run.mjs --state '{"tab":"inicio"}' . screen       # portada propia
 node scripts/idiomas.mjs                                   # rehace la tabla de versiones por idioma
+node scripts/sin-video.mjs                                 # rehace la lista de fichas sin video
 ```
 
 Las pruebas automáticas no usan la red: `node --test test/plugin.test.mjs`.
@@ -105,6 +106,7 @@ Playnixes, Habetar, Uqload y MegaPlay usan el navegador oculto de Kino, así que
 | `plugin.js` | Código del plugin |
 | `icon.png`, `menu-icon.png` | Iconos de la tienda y del menú |
 | `scripts/idiomas.mjs` | Busca qué fichas del sitio son el mismo anime en otro idioma y actualiza la tabla de `plugin.js` |
+| `scripts/sin-video.mjs` | Busca qué películas y doblajes publica el sitio sin video y actualiza la lista de `plugin.js` |
 | `test/` | Pruebas automáticas |
 | `sdk/`, `examples/`, `fixtures/`, `contract.json`, `kino.d.ts` | SDK de Kino, de [kinotvapp](https://github.com/kinotvapp/kino-plugins) |
 
