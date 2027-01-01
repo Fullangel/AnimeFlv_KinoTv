@@ -67,6 +67,7 @@ const NOTICES = {
   browser: ["unavailable", "Para reproducir este video hace falta el navegador oculto. Revisa los permisos del plugin en Ajustes."],
   tops: ["unavailable", "AniList, de donde salen los tops, no respondió. Vuelve a intentarlo en un minuto."],
   english: ["unavailable", "La versión en inglés no está disponible en este momento. Prueba con otro idioma o vuelve más tarde."],
+  spent: ["unavailable", "Se acumularon demasiadas consultas en esta sesión. Cierra la aplicación por completo, vuelve a abrirla e inténtalo otra vez."],
   servers: ["unavailable", "Los servidores de video no respondieron. Vuelve a intentarlo en unos minutos."],
 };
 
@@ -85,18 +86,43 @@ const NOTICE_OF = { network: "offline", timeout: "slow", rate_limited: "crowded"
 function toNotice(e) {
   // Kino ya explica por su cuenta que la persona no aprobó un sitio.
   if (e?.userMessage || e?.code === "host_not_allowed") return e;
+  if (isSpent(e)) return failure("spent", `${e.message}; ${spentDetail()}`);
   return failure(NOTICE_OF[e?.code] || "unreadable", [e?.code, e?.message || String(e)].filter(Boolean).join(": "));
 }
 
 // Aviso cuando ningún servidor dio video, según por qué falló cada uno.
 function videoNotice(errors) {
+  if (errors.some(isSpent)) return "spent";
   const codes = errors.map((e) => e?.code);
   if (codes.some((c) => c === "browser_unavailable" || c === "not_allowed")) return "browser";
   return codes.length && codes.every((c) => c === "not_found") ? "deleted" : "servers";
 }
 
+// Kino admite 60 consultas por llamada, pero en el celular se ha visto sumarlas entre llamadas hasta cerrar la
+// aplicación. El registro dice cuántas lleva el motor y qué seguía en curso, para encontrar la causa.
+let requests = 0;
+const running = new Map();
+function request(url, options) {
+  requests++;
+  return kino.fetch(url, options);
+}
+const isSpent = (e) => e?.code === "invalid_request" && /too many requests/i.test(e.message);
+const spentDetail = () => `${requests} consultas desde que se abrió; en curso: ${[...running.values()].join(", ")}`;
+
+const tracked = (name, run) => async (...args) => {
+  const call = {};
+  const before = requests;
+  running.set(call, name);
+  try {
+    return await run(...args);
+  } finally {
+    running.delete(call);
+    if (requests > before) log(`consultas: ${name} ${requests - before}, total ${requests}${running.size ? ", en curso " + [...running.values()].join(", ") : ""}`);
+  }
+};
+
 // Envuelve lo que Kino llama: ningún error sale sin una frase clara.
-const guarded = (run) => async (...args) => {
+const guarded = (name, run) => tracked(name, async (...args) => {
   try {
     return await run(...args);
   } catch (e) {
@@ -104,13 +130,13 @@ const guarded = (run) => async (...args) => {
     log("error:", notice.code, notice.message);
     throw notice;
   }
-};
+});
 
 const LACKS_MARK = "player_url";
 // Kino corta cada llamada a los 20 s y la búsqueda a los 15 s.
 async function getHtml(url, timeoutMs = 12000) {
   // Su página de error pesa 600 KB y a veces no termina de llegar: se lee solo hasta la marca.
-  const r = await kino.fetch(url, { timeoutMs, ...(url.includes("/episodio/") ? { stopAt: LACKS_MARK } : {}) });
+  const r = await request(url, { timeoutMs, ...(url.includes("/episodio/") ? { stopAt: LACKS_MARK } : {}) });
   if (!r.ok) throw lacksVideo(r) ? failure("missing", "capítulo sin video en el sitio: " + url.slice(BASE.length)) : statusFailure(r.status);
   return r.text();
 }
@@ -450,7 +476,7 @@ async function frontPage(siteWait = SITE_WAIT, listsWait = LISTS_WAIT) {
 
 const drawn = (rows) => rows.map((row) => ({ ...row, items: row.items.map((item) => { const { tall, ...rest } = withArt(item); return rest; }) }));
 
-export const home = guarded(async () => drawn((await frontPage()).rows));
+export const home = guarded("home", async () => drawn((await frontPage()).rows));
 
 async function listPage(ref, page, wait) {
   const params = paramsOf(ref);
@@ -489,7 +515,7 @@ export async function categories() {
   ];
 }
 
-export const browse = guarded(async (ref, cursor) => {
+export const browse = guarded("browse", async (ref, cursor) => {
   const page = Number(cursor) || 1;
   const { items, more } = await (ref.startsWith(TOP_REF) ? topPage(ref, page) : listPage(ref, page));
   return { items, next: more ? String(page + 1) : undefined };
@@ -514,7 +540,7 @@ function rankOf(title, wanted) {
 }
 
 // El buscador del sitio también mira los títulos alternativos, pero no ordena por parecido.
-export const search = guarded(async (query) => {
+export const search = guarded("search", async (query) => {
   const asked = new Map();
   for (const text of [query.q, query.originalTitle, ...(query.altTitles || [])]) {
     const key = plainText(text);
@@ -541,7 +567,7 @@ function heroOf(item) {
   return { title: item.title, image: item.backdrop || item.poster, text: item.overview };
 }
 
-export const section = guarded(async () => {
+export const section = guarded("section", async () => {
   const { rows, stars } = await loadPage("inicio");
   return { hero: heroOf(stars[0]), rows: drawn(rows) };
 });
@@ -605,7 +631,7 @@ async function firstWithChapters(wanted, others) {
 }
 
 // Kino pinta `seasons` como un selector en la ficha: aquí son los idiomas del anime.
-export const episodes = guarded(async (ref) => {
+export const episodes = guarded("episodes", async (ref) => {
   const asked = readRef(ref);
   const [wanted, ...others] = asked.tip ? [asked] : versionsOf(ref);
   const [[shown, { html, list }], english] = await Promise.all([firstWithChapters(wanted, others), asked.tip ? { tip: asked.tip } : findEnglish(wanted)]);
@@ -662,7 +688,7 @@ function markLacking(list, shown, english) {
 const otherVersions = ({ slug }) => versionsOf(slug).slice(1).filter((v) => !NO_VIDEO.has(v.id));
 
 // Kino la llama al abrir una película; una serie ya trae su ficha en `episodes`.
-export const details = guarded(async (ref) => {
+export const details = guarded("details", async (ref) => {
   if (!ref.startsWith(MOVIE)) return null;
   const versions = versionsOf(ref);
   const [{ slug }] = versions;
@@ -700,7 +726,7 @@ const mainOf = ({ id, slug }) => animes.get(id)?.versions[0] || { id, slug };
 const compact = (text) => plainText(text).replace(/ /g, "");
 
 async function englishFetch(path, wait = ENGLISH_WAIT) {
-  const r = await kino.fetch(ENGLISH_SITE + path, { headers: { "X-Requested-With": "XMLHttpRequest", Referer: ENGLISH_SITE + "/" }, timeoutMs: wait });
+  const r = await request(ENGLISH_SITE + path, { headers: { "X-Requested-With": "XMLHttpRequest", Referer: ENGLISH_SITE + "/" }, timeoutMs: wait });
   if (!r.ok) throw kino.error("unavailable", "anikoto respondio " + r.status);
   return r.text();
 }
@@ -778,7 +804,7 @@ async function englishChapters(tip) {
 // Los subtítulos van en claro aunque el video no: primero en español.
 async function englishTracks(url) {
   try {
-    const ask = async (address, headers) => (await kino.fetch(address, { headers, timeoutMs: 6000 })).text();
+    const ask = async (address, headers) => (await request(address, { headers, timeoutMs: 6000 })).text();
     const [, id] = /data-id="(\d+)"/.exec(await ask(url, { Referer: ENGLISH_SITE + "/" })) || [];
     const { tracks } = JSON.parse(await ask(`https://${ENGLISH_HOST}/stream/getSources?id=${id}`, { Referer: url, "X-Requested-With": "XMLHttpRequest" }));
     const order = Object.values(TRACKS);
@@ -896,14 +922,14 @@ async function mp4Height(read) {
 }
 
 async function rangeOf(url, headers, offset, length) {
-  const r = await kino.fetch(url, { headers: { ...headers, Range: `bytes=${offset}-${offset + length - 1}` }, maxBytes: length, timeoutMs: 5000 });
+  const r = await request(url, { headers: { ...headers, Range: `bytes=${offset}-${offset + length - 1}` }, maxBytes: length, timeoutMs: 5000 });
   if (r.status !== 206) throw kino.error("unavailable", hostOf(url) + " respondio " + r.status);
   return atob(r.base64());
 }
 
 // ---------- servidores que dan el video sin navegador ----------
 async function serverPage(url) {
-  const r = await kino.fetch(url, { headers: { "User-Agent": BROWSER }, timeoutMs: 8000 });
+  const r = await request(url, { headers: { "User-Agent": BROWSER }, timeoutMs: 8000 });
   if (r.status === 404 || r.status === 410) throw kino.error("not_found", "video borrado");
   if (!r.ok) throw kino.error("unavailable", hostOf(url) + " respondio " + r.status);
   return r.text();
@@ -943,11 +969,12 @@ function base64Of(text) {
 
 async function megaFile(id, fresh) {
   if (!fresh && megaFiles.has(id)) return megaFiles.get(id);
-  const r = await kino.fetch("https://g.api.mega.co.nz/cs", { method: "POST", body: { json: [{ a: "g", g: 1, ssl: 2, p: id }] }, timeoutMs: 8000 });
+  const r = await request("https://g.api.mega.co.nz/cs", { method: "POST", body: { json: [{ a: "g", g: 1, ssl: 2, p: id }] }, timeoutMs: 8000 });
   const answer = r.json();
   const file = Array.isArray(answer) ? answer[0] : answer;
   // Un número es un código de error de MEGA: -9 no existe, -16 bloqueado, -17 límite de transferencia.
-  if (!file?.g) throw kino.error(file === -9 || file === -16 ? "not_found" : "unavailable", "mega respondio " + JSON.stringify(file?.e ?? file));
+  // -6 sería «demasiadas conexiones», pero en un enlace público lo da siempre el mismo archivo: fue retirado.
+  if (!file?.g) throw kino.error([-6, -9, -16].includes(file?.e ?? file) ? "not_found" : "unavailable", "mega respondio " + JSON.stringify(file?.e ?? file));
   megaFiles.set(id, file);
   return file;
 }
@@ -963,7 +990,7 @@ async function megaBytes(id, secret, offset, length) {
   let r;
   for (const fresh of [false, true]) {
     const file = await megaFile(id, fresh);
-    r = await kino.fetch(`${file.g}/${offset}-${Math.min(offset + length, file.s) - 1}`, { timeoutMs: 9000 });
+    r = await request(`${file.g}/${offset}-${Math.min(offset + length, file.s) - 1}`, { timeoutMs: 9000 });
     if (r.ok) break;
     if (r.status === 509) throw kino.error("unavailable", "limite de transferencia de mega");
   }
@@ -997,7 +1024,7 @@ const DELETED = /no longer available|has been deleted|can't find the (?:file|vid
 
 async function assertAlive(url) {
   let r;
-  try { r = await kino.fetch(url, { timeoutMs: 5000 }); }
+  try { r = await request(url, { timeoutMs: 5000 }); }
   catch { return; }
   let text = "";
   try { text = r.text(); } catch { /* sin texto decide el estado */ }
@@ -1053,7 +1080,7 @@ function finish({ height, ...stream }, copies) {
 // Cada opción del sitio es una página intermedia, que solo responde si se llega desde tyanime.
 async function embedOf(wrapper) {
   const url = wrapper.startsWith("//") ? "https:" + wrapper : wrapper;
-  const r = await kino.fetch(url, { headers: { Referer: BASE + "/" }, timeoutMs: 8000 });
+  const r = await request(url, { headers: { Referer: BASE + "/" }, timeoutMs: 8000 });
   const m = r.ok ? /location\.href\s*=\s*'(https?:[^']+)'/i.exec(r.text()) : null;
   if (!m) throw kino.error("unavailable", "opcion sin enlace, estado " + r.status);
   return decodeEntities(m[1]);
@@ -1131,7 +1158,7 @@ function otherLanguage(ref, wanted, code) {
   });
 }
 
-export const resolve = guarded(async (asked) => {
+export const resolve = guarded("resolve", async (asked) => {
   const bar = asked.indexOf("|");
   if (bar !== -1) return openCopy(asked.slice(bar + 1));
   if (ENGLISH_REF.test(asked)) {
@@ -1291,7 +1318,7 @@ let topsRestUntil = 0;
 async function askTops(query, variables, timeoutMs) {
   if (Date.now() < topsRestUntil) throw kino.error("rate_limited", "AniList en pausa");
   try {
-    const r = await kino.fetch(TOPS_SITE, {
+    const r = await request(TOPS_SITE, {
       method: "POST", timeoutMs, headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ query, variables }),
     });
     if (!r.ok) throw kino.error("unavailable", "AniList respondio " + r.status);
@@ -1449,13 +1476,23 @@ const pages = new Map();
 // El sitio anuncia títulos antes de tener su video. Si la página no responde se da por bueno.
 async function isEmpty({ ref }, wait) {
   const { slug, id } = readRef(ref);
-  try { return !episodesIn(await animePage(slug, wait), id).length; } catch { return false; }
+  try { return !episodesIn(await animePage(slug, wait), id).length; } catch { return undefined; }
 }
+
+// Un título con capítulos no los pierde: se comprueba una sola vez.
+const FULL_KEY = "concapitulos";
+const MAX_FULL = 600;
 
 // Ids de los títulos sin capítulos; los de `known` se sabe que tienen.
 async function emptyOf(items, known = new Set(), wait = CHECK_WAIT) {
-  const doubtful = items.filter((i) => !known.has(i.id)).slice(0, 12);
+  let full = [];
+  try { full = JSON.parse(kino.storage.get(FULL_KEY)) || []; } catch { /* ninguno anotado */ }
+  const doubtful = items.filter((i) => !known.has(i.id)).slice(0, 12).filter((i) => !full.includes(Number(i.id)));
   const checks = await Promise.all(doubtful.map((i) => isEmpty(i, wait)));
+  const checked = doubtful.filter((_, i) => checks[i] === false).map((i) => Number(i.id));
+  if (checked.length) {
+    try { kino.storage.set(FULL_KEY, JSON.stringify([...full, ...checked].slice(-MAX_FULL))); } catch (e) { log("sin anotar:", e.code || "", e.message); }
+  }
   return new Set(doubtful.filter((_, i) => checks[i]).map((i) => i.id));
 }
 
@@ -1650,7 +1687,7 @@ const PIECE_SITE_WAIT = 4500;
 const PIECE_LISTS_WAIT = 4000;
 const PIECE_ART_WAIT = 2000;
 
-export const homeSection = guarded(async ({ id, tab }) => {
+export const homeSection = guarded("homeSection", async ({ id, tab }) => {
   const rows = id === "top" ? await topRows(["tendencia"], PIECE_LISTS_WAIT, PIECE_ART_WAIT) : (await frontPage(PIECE_SITE_WAIT, PIECE_LISTS_WAIT)).rows;
   const row = rows.find((r) => r.id === ({ portada: "episodios", top: "top-tendencia" }[id] || id));
   if (!row) return null;
@@ -1664,7 +1701,7 @@ export const homeSection = guarded(async ({ id, tab }) => {
   return { root: cardRow(tab, { ...row, items }, false).children[1] };
 });
 
-export const widget = guarded(async () => {
+export const widget = guarded("widget", async () => {
   const { rows } = await frontPage();
   const items = rows[0].items.slice(0, 6);
   await findArt(items);
@@ -1883,13 +1920,13 @@ async function jotStart(asked, place, slug, title, ref, code) {
   }
 }
 
-export async function playerEvent(event, context) {
+export const playerEvent = tracked("playerEvent", async (event, context) => {
   if (!["started", "paused", "ended"].includes(event?.type) || !context?.ref) return null;
   if (context.kind !== "movie" && context.kind !== "episode") return null;
   const ref = ownRef(context.ref);
   if (ref) await tryKeepPlace(event.type, ref, { positionMs: context.positionMs, durationMs: context.durationMs, name: context.title || undefined });
   return null;
-}
+});
 
 // El historial admite 30 consultas por minuto y la pantalla se dibuja varias veces seguidas.
 let history = { at: 0, list: [] };
@@ -2065,7 +2102,7 @@ function noticeText(e) {
   return notice.userMessage || NOTICES.rejected[1];
 }
 
-export async function screen({ state, caps = [], device, insets }) {
+export const screen = tracked("screen", async ({ state, caps = [], device, insets }) => {
   const tab = tabOf(state.tab);
   let { failed } = state;
   let page = null;
@@ -2090,15 +2127,15 @@ export async function screen({ state, caps = [], device, insets }) {
     },
     body: { type: "SingleChildScrollView", key: "cuerpo-" + tab, padding: 16, gap: 24, children: failed ? failedNodes(failed) : page ? pageNodes(tab, page) : SKELETON },
   };
-}
+});
 
-export async function screenEvent(event) {
+export const screenEvent = tracked("screenEvent", async (event) => {
   if (event.name === "idioma") return languageDialog(event.arg);
   if (event.name === "abrir") return openTitle(JSON.parse(event.arg));
   if (event.name === "serie") return openTitle({ ...JSON.parse(event.arg), kind: "series" });
   const answer = await answerEvent(event);
   return event.name === "open" ? { ...answer, ...newsDialog(event.route) } : answer;
-}
+});
 
 async function answerEvent({ name, arg, value, state = {}, device, caps = [] }) {
   if (name === "show") {

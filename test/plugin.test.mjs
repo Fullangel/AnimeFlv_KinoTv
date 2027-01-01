@@ -32,7 +32,7 @@ function fakeKino(pages = {}, { storage = new Map(), tmdb, capture, idioma, prog
       if (answer === undefined) throw kinoError("network", "caido");
       if (answer instanceof Error) throw answer;
       const { status, body } = typeof answer === "object" ? answer : typeof answer === "number" ? { status: answer, body: "" } : { status: 200, body: answer };
-      return { ok: status < 400, status, text: () => body };
+      return { ok: status < 400, status, text: () => body, json: () => JSON.parse(body) };
     },
     browser: { capture: capture || (async () => { throw kinoError("browser_unavailable", "sin navegador"); }) },
     ...(tmdb ? { tmdb } : {}),
@@ -718,4 +718,30 @@ test("la ficha suma la nota y los generos que le faltan", async () => {
   fakeKino({ [BASE + "/anime/6408/ao-no-hako"]: animePage([1]), [ANILIST]: aniList([], [media("Ao no Hako", { genres: ["Romance", "Drama"] })]) });
   const { series } = await (await load()).episodes("6408/ao-no-hako");
   assert.deepEqual([series.rating, series.genres], [8.6, ["Romance", "Deportes", "Drama"]]);
+});
+
+test("si MEGA retiro el archivo, el capitulo suena en otro idioma", async () => {
+  const mega = { ...NARUTO, ...ENGLISH, [BASE + "/episodio/51/ao-no-hako-1"]: player("https://w/1"), "https://w/1": wrapper("https://mega.nz/embed/abcdefgh#" + "a".repeat(43)) };
+  fakeKino(mega, { capture: playEnglish });
+  kino.fetch = ((fetch) => async (url, options) => (url.includes("g.api.mega") ? { ok: true, status: 200, json: () => [-6] } : fetch(url, options)))(kino.fetch);
+  assert.equal((await (await load()).resolve("51/ao-no-hako-1@2546")).label, "Inglés · MegaPlay");
+});
+
+test("si Kino suma las consultas de toda la sesion, se dice como seguir y el registro da el detalle", async () => {
+  const lines = [];
+  const spent = kinoError("invalid_request", "too many requests in one call (at most 60)");
+  fakeKino({ [directory("q=naruto")]: spent, ...NARUTO, [BASE + "/episodio/51/ao-no-hako-1"]: player("https://w/1"), "https://w/1": wrapper(CHAPTER), [CHAPTER]: spent });
+  kino.log = (...args) => lines.push(args.join(" "));
+  const plugin = await load();
+  await assert.rejects(plugin.search({ q: "naruto" }), (e) => /Cierra la aplicación/.test(e.userMessage));
+  assert.match(lines.join("\n"), /1 consultas desde que se abrió; en curso: search/);
+  assert.match(lines.join("\n"), /consultas: search 1, total 1/);
+});
+
+test("un titulo con capitulos se comprueba una sola vez", async () => {
+  const { storage, requests } = fakeKino({ [BASE]: FRONT, [BASE + "/anime/11/otra"]: animePage([1]) });
+  await (await load()).home();
+  age(storage, 11 * MINUTE);
+  await (await load()).home();
+  assert.equal(requests.filter((r) => r.url.endsWith("/anime/11/otra")).length, 1);
 });
