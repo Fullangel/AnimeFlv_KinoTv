@@ -1,10 +1,10 @@
 {
   "id": "tyanime",
   "name": "Nakama",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "apiVersion": 37,
   "entry": "plugin.js",
-  "description": "Anime en una sola ficha: elige japonés con subtítulos, español latino, castellano o inglés cuando el título los tiene. Series, películas y OVA, con varios servidores de video. No pide cuenta. Plugin no oficial.",
+  "description": "Anime en una sola ficha: elige japonés con subtítulos, español latino, castellano o inglés cuando el título los tiene. Series, películas y OVA, con varios servidores de video, tops por género y recomendaciones de AniList. No pide cuenta. Plugin no oficial.",
   "author": "Fullangel",
   "homepage": "https://tyanime.net/",
   "icon": "icon.png",
@@ -35,7 +35,8 @@
     "playnixes.com",
     "habetar.com",
     "anikoto.cz",
-    "megaplay.buzz"
+    "megaplay.buzz",
+    "graphql.anilist.co"
   ],
   "browser": true,
   "streamHosts": "any",
@@ -134,6 +135,16 @@
           ]
         },
         {
+          "id": "top",
+          "title": "Top 10 de anime en tendencia",
+          "icon": "star",
+          "tabs": [
+            "foryou",
+            "series",
+            "anime"
+          ]
+        },
+        {
           "id": "espanol",
           "title": "Anime doblado al español",
           "icon": "language",
@@ -177,6 +188,6 @@
   },
   "signature": {
     "authorKey": "b02f1b9abe04f2d9fd8e75a97044cf25e399cb5bb2c5ec4e875c6666e307a5a6",
-    "value": "9e0a4c1d2280469c62f13d0a3174c9fc8f6dc156002644c1b079d93099632bf63d8f9b99959d38a9864e4395fe4db0371f62d0a428e25cdeda12b813457ce508"
+    "value": "96c19ecfd4f05312c401ebeaf8044b30ecf04bc2743b33d2f878f4b7cf616c35d524cbf2aaf6535e8c691adee7a23d39ee77f851e94ecad9aa84ab4592a74208"
   }
 }

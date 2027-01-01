@@ -13,14 +13,16 @@
   <img src="https://img.shields.io/badge/Kino-0.9.96%20o%20superior-FF5D73" alt="Kino 0.9.96 o superior">
 </p>
 
-> Plugin no oficial, hecho por la comunidad. No está afiliado a TYanime, a Anikoto ni a Kino. Hasta la 1.0.2 se llamaba TYanime.
+> Plugin no oficial, hecho por la comunidad. No está afiliado a TYanime, a Anikoto, a AniList ni a Kino. Hasta la 1.0.2 se llamaba TYanime.
 
 ## Qué incluye
 
 - **Un anime, todos sus idiomas:** cuando el sitio lo tiene en japonés con subtítulos y doblado al español (latino o castellano), sale una sola vez y el idioma se elige en su ficha. En las películas, el otro idioma aparece en la lista de servidores; si el idioma pedido no tiene video, el plugin avisa antes de reproducir otro.
 - **Sin huecos:** si al sitio le falta el video de un capítulo, se reproduce el mismo capítulo en otro idioma, y la lista lo dice antes de tocarlo. Una película que solo está en otro idioma lo avisa antes de abrirse.
 - **Doblaje al inglés**, de Anikoto, cuando el título lo tiene: aparece en el mismo selector, con los subtítulos disponibles (primero en español) y los tiempos para saltar la intro.
-- **Portada propia** con destacados y pestañas: Inicio, En español, Películas y En emisión.
+- **Portada propia** con destacados y pestañas: Inicio, Top 10, En español, Películas y En emisión.
+- **Top 10** en tendencia, mejor valorados, películas y por género (acción, romance, comedia, fantasía, terror y ciencia ficción), según [AniList](https://anilist.co/). Solo salen títulos que están en el catálogo.
+- **Recomendaciones** a partir de lo último que viste en Nakama.
 - **Seguir viendo**, con el episodio y el tiempo que falta.
 - **Filas en el Inicio de Kino**, y con Kino 1.2.0 o superior, secciones que puedes agregar a tu Inicio en el celular.
 - **Widget** para la pantalla de inicio del celular con los últimos episodios.
@@ -28,7 +30,7 @@
 - **Descargas** para ver sin conexión, si el servidor lo permite.
 - **Buscador** en todo el catálogo, también por títulos alternativos.
 - **Categorías:** doblados al español, en emisión, películas, OVA y géneros.
-- **Fichas** con sinopsis, géneros, año, otros títulos y capítulos disponibles.
+- **Fichas** con sinopsis, nota, géneros, año, otros títulos y capítulos disponibles.
 - **Películas** que se reproducen directo desde su ficha; las que el sitio divide en partes se muestran como capítulos.
 - **Portada de respaldo:** si tyanime.net no responde, se muestra la última guardada (hasta 7 días).
 - **Varios servidores de video:** empieza por el de mayor resolución y la muestra junto a su nombre ("MP4Upload 1080p"). Si uno falla, prueba otro.
@@ -50,10 +52,12 @@ Si tenías una versión anterior a la 1.0.0, desinstálala primero: el plugin ca
 
 ## Permisos
 
+Para mostrar la nota, los géneros y las recomendaciones, el plugin le envía a AniList el nombre del anime cuya ficha abres y el de los últimos que viste en Nakama, sin ningún dato tuyo.
+
 | Permiso | Para qué se usa |
 | --- | --- |
 | Abrir páginas web ocultas | Algunos servidores arman la dirección del video con sus propios scripts, y hay que abrir su página para obtenerla. |
-| Leer lo que has visto y guardado | Solo para «Seguir viendo» y para saber de qué animes avisarte. El plugin no lo envía a ningún sitio. |
+| Leer lo que has visto y guardado | Solo para «Seguir viendo» y para saber de qué animes avisarte. El plugin no envía ese historial a ningún sitio. |
 | Ejecutarse en segundo plano | Para buscar episodios nuevos cada seis horas. Viene apagado hasta que lo actives. |
 | Mostrar avisos en la campanita | Para avisar de esos episodios. |
 | Descargar videos | Para verlos sin conexión. |

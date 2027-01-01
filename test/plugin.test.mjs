@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 // Cada carga es un motor nuevo de Kino: la memoria del plugin empieza vacía y solo queda el almacén.
 const SOURCE = readFileSync(new URL("../plugin.js", import.meta.url), "utf8");
 let loads = 0;
-const load = () => import("data:text/javascript;charset=utf-8," + encodeURIComponent(`${SOURCE}\nexport { artQuery, animes, nameOf };\n// ${loads++}`));
+const load = () => import("data:text/javascript;charset=utf-8," + encodeURIComponent(`${SOURCE}\nexport { artQuery, animes, nameOf, keyOf };\n// ${loads++}`));
 
 const BASE = "https://tyanime.net";
 const MINUTE = 60 * 1000;
@@ -26,9 +26,9 @@ function fakeKino(pages = {}, { storage = new Map(), tmdb, capture, idioma, prog
     notifications: { post: async (n) => void posted.push(n) },
     ...(progress ? { progress: { get: async (id) => progress.get(id) ?? null, set: async (p) => void progress.set(p.id, JSON.parse(JSON.stringify(p))), list: async () => [...progress.values()].reverse() } } : {}),
     storage: { get: (k) => storage.get(k) ?? null, set: (k, v) => void storage.set(k, v) },
-    async fetch(url, { timeoutMs } = {}) {
-      requests.push({ url, timeoutMs });
-      const answer = pages[url];
+    async fetch(url, { timeoutMs, body: sent } = {}) {
+      requests.push({ url, timeoutMs, sent });
+      const answer = typeof pages[url] === "function" ? pages[url](JSON.parse(sent)) : pages[url];
       if (answer === undefined) throw kinoError("network", "caido");
       if (answer instanceof Error) throw answer;
       const { status, body } = typeof answer === "object" ? answer : typeof answer === "number" ? { status: answer, body: "" } : { status: 200, body: answer };
@@ -295,7 +295,7 @@ test("los filtros de lista y genero se combinan y lo desconocido se rechaza", as
   assert.equal((await plugin.browse("peliculas:accion", "2")).items.length, 1);
   assert.equal(requests.length, 1);
   for (const ref of ["nada", "peliculas:nada", "genero-nada"]) await assert.rejects(plugin.browse(ref), (e) => e.code === "not_found");
-  for (const { ref } of await plugin.categories()) await assert.rejects(plugin.browse(ref), (e) => /conexión/.test(e.userMessage));
+  for (const { ref } of await plugin.categories()) await assert.rejects(plugin.browse(ref), (e) => /conexión|consultas/.test(e.userMessage));
 });
 
 test("una pelicula ofrece los demas idiomas como copias, sin su calidad", async () => {
@@ -635,4 +635,87 @@ test("una pelicula que suena en la copia inglesa lo avisa y sale en seguir viend
 test("el logotipo cabe en la proporcion que admite Kino", () => {
   const [, w, h] = /LOGO_IMAGE = \{[\s\S]*?aspect: "([\d.]+):([\d.]+)"/.exec(SOURCE);
   assert.ok(w / h >= 0.2 && w / h <= 5);
+});
+
+// ---------- tops y recomendaciones ----------
+const ANILIST = "https://graphql.anilist.co";
+const media = (romaji, extra) => ({ title: { romaji, english: null }, synonyms: [], format: "TV", averageScore: 86, genres: ["Action", "Ecchi"], ...extra });
+const RANKED = [
+  media("Gintama: THE FINAL", { format: "MOVIE", averageScore: 90 }), media("Gintama°"), media("No Está En El Sitio"), media("Mob Psycho 100 II"),
+  media("Ashita no Joe 2"), media("ONE PIECE"), media("Recién Agregado"),
+];
+// Contesta a cada lista pedida con las mismas; a una búsqueda, con lo que haya en `found`.
+const aniList = (list, found = []) => ({ query, variables }) => JSON.stringify({
+  data: variables?.q ? { list: { media: found } } : Object.fromEntries([...query.matchAll(/(\w+): Page/g)].map(([, name]) => [name, { pageInfo: { hasNextPage: false }, media: list }])),
+});
+
+test("un nombre de AniList encuentra su ficha aunque el sitio lo escriba de otra forma", async () => {
+  fakeKino();
+  const { keyOf } = await load();
+  for (const [theirs, ours, movie] of [
+    ["Mob Psycho 100 II", "Mob Psycho 100 S2"], ["Chainsaw Man: Reze-hen", "Chainsaw Man Movie Reze-hen", true], ["Black Clover", "Black Clover (TV)"],
+    ["HUNTER×HUNTER (2011)", "Hunter x Hunter (2011)"], ["Haikyuu!! 2nd Season", "Haikyuu!! Second Season Castellano"],
+  ]) assert.equal(keyOf(theirs, movie), keyOf(ours, movie));
+  assert.notEqual(keyOf("Violet Evergarden", false), keyOf("Violet Evergarden Movie", true));
+  assert.notEqual(keyOf("Vinland Saga"), keyOf("Vinland Saga Season 2"));
+});
+
+test("el top solo trae lo que esta en el sitio, sin repetir un anime por temporada, y se guarda un dia", async () => {
+  const { requests, storage } = fakeKino({ ...LISTED, [BASE]: FRONT.replace("Otra", "Recién Agregado"), [ANILIST]: aniList(RANKED) }, { tmdb: HERO });
+  const plugin = await load();
+  const asked = () => requests.filter((r) => r.url === ANILIST).length;
+  const { state } = await plugin.screenEvent({ name: "open", state: {}, ...TV });
+  await plugin.screenEvent({ name: "tab", arg: "top", state: {}, ...TV });
+  const drawn = JSON.stringify(await plugin.screen({ state: { tab: "top" }, ...TV }));
+  assert.match(drawn, /Top 10 en terror/);
+  assert.match(drawn, /"title":"Gintama: THE FINAL","subtitle":"Película · Nota 9,0 · Acción/);
+  assert.match(drawn, /"title":"Ashita no Joe 2","subtitle":"Latino · /);
+  assert.ok(!drawn.includes("No Está En El Sitio") && !drawn.includes('"title":"Gintama"'));
+  // Lo que el sitio agregó después de hacer la tabla se reconoce por su portada.
+  assert.match(JSON.stringify(await plugin.screen({ state, ...TV })), /Top 10 en tendencia/);
+  assert.match(drawn, /11\/otra/);
+  assert.equal(asked(), 2);
+  const again = await load();
+  await again.screenEvent({ name: "tab", arg: "top", state: {}, ...TV });
+  assert.equal(asked(), 2);
+  assert.ok(storage.get("tops").length < 30000);
+});
+
+test("sin AniList la portada sale igual, la pestaña lo dice y no se insiste", async () => {
+  const { requests } = fakeKino({ ...LISTED, [ANILIST]: 429 }, { tmdb: HERO });
+  const plugin = await load();
+  const { state } = await plugin.screenEvent({ name: "open", state: {}, ...PHONE });
+  assert.equal(state.failed, null);
+  assert.ok(!JSON.stringify(await plugin.screen({ state, ...PHONE })).includes("Top 10 en"));
+  assert.match((await plugin.screenEvent({ name: "tab", arg: "top", state: {}, ...PHONE })).state.failed, /AniList/);
+  assert.equal(await plugin.homeSection({ id: "top", tab: "anime" }), null);
+  assert.equal(requests.filter((r) => r.url === ANILIST).length, 1);
+});
+
+test("recomienda segun lo ultimo que se vio, sin lo ya visto y solo si es el mismo anime", async () => {
+  const nodes = [...["Steins;Gate", "Cowboy Bebop", "MONSTER", "BLEACH", "ONE PIECE"].map((t) => media(t)), media("Dorohedoro", { isAdult: true }), null].map((m) => ({ mediaRecommendation: m }));
+  const seen = (found) => {
+    fakeKino({ ...LISTED, [ANILIST]: aniList([], found) }, { tmdb: HERO, progress: new Map([
+      ["172", { id: "172", title: "One Piece", fraction: 1, done: true, resume: { ref: "172/one-piece" } }],
+      ["153", { id: "153", title: "Black Clover (TV)", fraction: 1, done: true, resume: { ref: "153/black-clover-tv" } }],
+    ]) });
+  };
+  const draw = async () => {
+    const plugin = await load();
+    const { state } = await plugin.screenEvent({ name: "open", state: {}, ...PHONE });
+    return JSON.stringify(await plugin.screen({ state, ...PHONE }));
+  };
+  seen([media("Black Clover: Mahou Tei no Ken", { format: "MOVIE", recommendations: { nodes: [] } }), media("Black Clover", { recommendations: { nodes } })]);
+  const drawn = await draw();
+  assert.match(drawn, /Porque viste Black Clover/);
+  for (const id of [1211, 1935, 1896]) assert.ok(drawn.includes(`"key":"inicio-parecidos-`) && drawn.includes(id + "/"), String(id));
+  assert.ok(!drawn.includes("172/one-piece") && !drawn.includes("Dorohedoro"));
+  seen([media("Otro", { recommendations: { nodes } })]);
+  assert.ok(!(await draw()).includes("Porque viste"));
+});
+
+test("la ficha suma la nota y los generos que le faltan", async () => {
+  fakeKino({ [BASE + "/anime/6408/ao-no-hako"]: animePage([1]), [ANILIST]: aniList([], [media("Ao no Hako", { genres: ["Romance", "Drama"] })]) });
+  const { series } = await (await load()).episodes("6408/ao-no-hako");
+  assert.deepEqual([series.rating, series.genres], [8.6, ["Romance", "Deportes", "Drama"]]);
 });
