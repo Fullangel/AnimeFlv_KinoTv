@@ -580,7 +580,9 @@ test("un capitulo sin video suena en otro idioma, la lista lo dice y se anota en
   const pages = { ...NARUTO, ...ENGLISH, [BASE]: FRONT, [BASE + "/episodio/51/ao-no-hako-1"]: LOST };
   const { storage } = fakeKino(pages, { capture: playEnglish, progress });
   let plugin = await load();
-  // Sin otra versión en el sitio queda el doblaje al inglés.
+  // Sin otra versión en el sitio queda el doblaje al inglés, pero antes se pregunta.
+  await assert.rejects(plugin.resolve("51/ao-no-hako-1@2037"), (e) => e.userMessage === "Este episodio no tiene video en japonés. Vuelve atrás y tócalo otra vez para verlo en inglés con subtítulos en español.");
+  assert.equal(progress.size, 0);
   const stream = await plugin.resolve("51/ao-no-hako-1@2037");
   assert.equal(stream.label, "Inglés · MegaPlay");
   const { episodes: marked, series } = await plugin.episodes("2037/naruto");
@@ -724,7 +726,54 @@ test("si MEGA retiro el archivo, el capitulo suena en otro idioma", async () => 
   const mega = { ...NARUTO, ...ENGLISH, [BASE + "/episodio/51/ao-no-hako-1"]: player("https://w/1"), "https://w/1": wrapper("https://mega.nz/embed/abcdefgh#" + "a".repeat(43)) };
   fakeKino(mega, { capture: playEnglish });
   kino.fetch = ((fetch) => async (url, options) => (url.includes("g.api.mega") ? { ok: true, status: 200, json: () => [-6] } : fetch(url, options)))(kino.fetch);
-  assert.equal((await (await load()).resolve("51/ao-no-hako-1@2546")).label, "Inglés · MegaPlay");
+  const plugin = await load();
+  await assert.rejects(plugin.resolve("51/ao-no-hako-1@2546"), (e) => /no tiene video en español latino\. Vuelve atrás y tócalo otra vez/.test(e.userMessage));
+  assert.equal((await plugin.resolve("51/ao-no-hako-1@2546")).label, "Inglés · MegaPlay");
+});
+
+// Subtítulos de la versión japonesa para el doblaje.
+const clock = (ms) => new Date(ms).toISOString().slice(11, 23);
+const cues = (at, word) => "WEBVTT\n\n" + at.map((ms, i) => `${clock(ms)} --> ${clock(ms + 1500)}\n${word} ${i}`).join("\n\n");
+const STARTS = Array.from({ length: 90 }, (_, i) => 10000 + i * 14000 + ((i * i * 7919) % 9000));
+const SUB = "https://megaplay.buzz/stream/s-2/9/sub";
+const times = (from, to) => ({ start: from, end: to });
+function dubbed({ dubIntro = times(0, 90), subIntro = times(0, 90), dubCues = STARTS, spanish = true }) {
+  const track = (name, label) => ({ file: `https://a.mysubsplay.com/${name}.vtt`, label, kind: "captions" });
+  return { ...NARUTO, ...ENGLISH,
+    [`${EN}/ajax/server?get=malo`]: JSON.stringify({ result: { url: SUB } }), [SUB]: '<div data-id="56">',
+    "https://megaplay.buzz/stream/getSources?id=55": JSON.stringify({ tracks: [track("ia", "English (AI)"), track("en", "English")], intro: dubIntro, outro: times(0, 0) }),
+    "https://megaplay.buzz/stream/getSources?id=56": JSON.stringify({ tracks: [track("en2", "English"), ...(spanish ? [track("es", "Spanish (- Espanol(Espana))"), track("la", "Spanish (- Espanol)")] : [])], intro: subIntro, outro: times(0, 0) }),
+    "https://a.mysubsplay.com/en.vtt": cues(dubCues, "hi"), "https://a.mysubsplay.com/la.vtt": cues(STARTS, "hola") };
+}
+const subtitlesOf = async (options) => {
+  fakeKino(dubbed(options), { capture: playEnglish });
+  return (await (await load()).resolve("en:7:2037/naruto:1")).subtitles;
+};
+
+test("el ingles toma los subtitulos en español de la version japonesa si calzan", async () => {
+  // Mismos tiempos: las pistas tal cual, la latina primero y la generada al final.
+  assert.deepEqual((await subtitlesOf({})).map((t) => t.url), ["la", "es", "en", "ia"].map((n) => `https://a.mysubsplay.com/${n}.vtt`));
+  // Un desfase constante se corrige.
+  const [moved, ...rest] = await subtitlesOf({ dubIntro: times(9, 99), dubCues: STARTS.map((ms) => ms + 9000) });
+  assert.deepEqual([moved.lang, moved.format, moved.url, rest.length], ["es", "vtt", undefined, 2]);
+  assert.ok(moved.text.includes(`${clock(STARTS[3] + 9000)} --> ${clock(STARTS[3] + 10500)}\nhola 3`));
+  // Otro corte, aunque los tiempos declarados no lo digan: no se ofrecen.
+  const cut = STARTS.map((ms, i) => ms + (i < 40 ? 8000 : 14000));
+  assert.deepEqual((await subtitlesOf({ dubIntro: times(0, 0), subIntro: times(0, 0), dubCues: cut })).map((t) => t.lang), ["en", "en"]);
+});
+
+test("el aviso dice si el ingles solo trae subtitulos en ingles, y el permiso cubre la serie", async () => {
+  const pages = { ...dubbed({ spanish: false }), [BASE + "/episodio/51/ao-no-hako-1"]: LOST };
+  const { requests } = fakeKino(pages, { capture: playEnglish });
+  const plugin = await load();
+  await assert.rejects(plugin.resolve("51/ao-no-hako-1@2037"), (e) => /en inglés, solo con subtítulos en inglés\.$/.test(e.userMessage) && e.userMessage.length <= 160);
+  const asked = requests.length;
+  assert.deepEqual((await plugin.resolve("51/ao-no-hako-1@2037")).subtitles.map((t) => t.lang), ["en", "en"]);
+  // Lo ya leído para el aviso no se vuelve a pedir.
+  assert.ok(!requests.slice(asked).some((r) => /getSources|server\/list/.test(r.url)));
+  // Un capítulo que tampoco está doblado no se ofrece.
+  fakeKino({ ...pages, [`${EN}/ajax/episode/list/7`]: JSON.stringify({ result: enLink(5, 1, "x=1") }) }, { capture: playEnglish });
+  await assert.rejects((await load()).resolve("51/ao-no-hako-1@2037"), (e) => /todavía no tiene el video/.test(e.userMessage));
 });
 
 test("si Kino suma las consultas de toda la sesion, se dice como seguir y el registro da el detalle", async () => {

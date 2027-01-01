@@ -17,9 +17,9 @@
 
 ## Qué incluye
 
-- **Un anime, todos sus idiomas:** cuando el sitio lo tiene en japonés con subtítulos y doblado al español (latino o castellano), sale una sola vez y el idioma se elige en su ficha. En las películas, el otro idioma aparece en la lista de servidores; si el idioma pedido no tiene video, el plugin avisa antes de reproducir otro.
+- **Un anime, todos sus idiomas:** cuando el sitio lo tiene en japonés con subtítulos y doblado al español (latino o castellano), sale una sola vez y el idioma se elige en su ficha. En las películas, el otro idioma aparece en la lista de servidores; si el idioma pedido no tiene video, el plugin avisa antes de reproducir otro, también en los capítulos de una serie.
 - **Sin huecos:** si al sitio le falta el video de un capítulo, se reproduce el mismo capítulo en otro idioma, y la lista lo dice antes de tocarlo. Una película que solo está en otro idioma lo avisa antes de abrirse.
-- **Doblaje al inglés**, de Anikoto, cuando el título lo tiene: aparece en el mismo selector, con los subtítulos disponibles (primero en español) y los tiempos para saltar la intro.
+- **Doblaje al inglés**, de Anikoto, cuando el título lo tiene: aparece en el mismo selector, con los subtítulos disponibles (primero en español) y los tiempos para saltar la intro. Si el doblaje no trae español, se toma de la versión japonesa del mismo servidor cuando los tiempos calzan.
 - **Portada propia** con destacados y pestañas: Inicio, Top 10, En español, Películas y En emisión.
 - **Top 10** en tendencia, mejor valorados, películas y por género (acción, romance, comedia, fantasía, terror y ciencia ficción), según [AniList](https://anilist.co/). Solo salen títulos que están en el catálogo.
 - **Recomendaciones** a partir de lo último que viste en Nakama.

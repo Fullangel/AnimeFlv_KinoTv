@@ -801,19 +801,109 @@ async function englishChapters(tip) {
   return list;
 }
 
+// Lo ya leído de un capítulo en inglés, para no repetirlo entre el aviso y la reproducción.
+const LATELY = 5 * 60 * 1000;
+const lately = new Map();
+async function remember(key, run) {
+  const kept = lately.get(key);
+  if (kept && Date.now() - kept.at < LATELY) return kept.value;
+  const value = await run();
+  if (lately.size > 30) lately.clear();
+  if (value.length !== 0) lately.set(key, { value, at: Date.now() });
+  return value;
+}
+
+const englishText = async (url, headers) => {
+  const r = await request(url, { headers, timeoutMs: 6000 });
+  if (!r.ok) throw kino.error("unavailable", hostOf(url) + " respondio " + r.status);
+  return r.text();
+};
+
+async function englishSources(url) {
+  const [, id] = /data-id="(\d+)"/.exec(await englishText(url, { Referer: ENGLISH_SITE + "/" })) || [];
+  const { tracks, intro, outro } = JSON.parse(await englishText(`https://${ENGLISH_HOST}/stream/getSources?id=${id}`, { Referer: url, "X-Requested-With": "XMLHttpRequest" }));
+  const order = Object.values(TRACKS);
+  // En cada idioma, antes lo latino que lo de España y lo escrito por personas que lo generado.
+  const rank = ({ lang, label }) => order.indexOf(lang) * 8 + (/latin|\[lat\]/i.test(label) ? 0 : /espa[nñ]a|spain|castil|europe|\[esp\]/i.test(label) ? 2 : 1) + 4 * /\bAI\b/i.test(label);
+  const captions = (tracks || []).filter((t) => t.kind === "captions" && /^https:/.test(t.file))
+    .map((t) => ({ lang: TRACKS[(/^[A-Za-z]+/.exec(t.label) || [])[0]], url: t.file, format: /\.srt\b/.test(t.file) ? "srt" : "vtt", label: t.label }))
+    .filter((t) => t.lang).sort((a, b) => rank(a) - rank(b)).slice(0, 30);
+  return { captions, intro, outro };
+}
+
+// Kino pregunta a la persona antes de conectar con un sitio sin declarar: solo se leen los subtítulos del suyo.
+const SUBTITLES_HOST = ".mysubsplay.com";
+const inSpanish = (tracks) => tracks.find((t) => t.lang === "es");
+const sameTimes = (a, b) => a?.end > 0 && b?.end > 0 && Math.abs(a.start - b.start) <= 1 && Math.abs(a.end - b.end) <= 1;
+const unknownTimes = (a, b) => !a?.end && !b?.end;
+
+const CUE_TIME = /(?:(\d+):)?(\d\d):(\d\d)[.,](\d{3})/g;
+const msOf = (h, m, s, ms) => ((Number(h || 0) * 60 + Number(m)) * 60 + Number(s)) * 1000 + Number(ms);
+const cueStarts = (text) => [...text.matchAll(/(?:(\d+):)?(\d\d):(\d\d)[.,](\d{3})[ \t]+-->/g)].map((m) => msOf(...m.slice(1, 5)));
+
+// Cuánto hay que correr los subtítulos "from" para que calcen con "to", en ms; null si no calzan igual de principio a fin:
+// los tiempos de la intro que declara el servidor pueden coincidir con cortes distintos.
+function shiftBetween(from, to) {
+  const STEP = 200;
+  const PARTS = 3;
+  if (from.length < 60 || to.length < 60) return null;
+  const size = Math.ceil(from.length / PARTS);
+  const found = [];
+  for (let i = 0; i < PARTS; i++) {
+    const part = from.slice(i * size, (i + 1) * size);
+    const hits = new Map();
+    for (const a of part) for (const b of to) {
+      const step = Math.round((b - a) / STEP);
+      if (Math.abs(step) <= 30000 / STEP) hits.set(step, (hits.get(step) || 0) + 1);
+    }
+    const around = (step) => (hits.get(step - 1) || 0) + (hits.get(step) || 0) + (hits.get(step + 1) || 0);
+    const [best] = [...hits.keys()].sort((a, b) => around(b) - around(a));
+    if (best === undefined || around(best) < part.length * 0.3) return null;
+    found.push(best * STEP);
+  }
+  found.sort((a, b) => a - b);
+  return found[PARTS - 1] - found[0] <= 600 ? found[1] : null;
+}
+
+function shifted(text, by) {
+  const two = (n) => String(n).padStart(2, "0");
+  return text.split("\n").map((line) => (!line.includes("-->") ? line : line.replace(CUE_TIME, (_, ...m) => {
+    const at = Math.max(0, msOf(...m) + by);
+    return `${two(Math.floor(at / 3600000))}:${two(Math.floor(at / 60000) % 60)}:${two(Math.floor(at / 1000) % 60)}.${String(at % 1000).padStart(3, "0")}`;
+  }))).join("\n");
+}
+
+// El doblaje suele traer solo subtítulos en inglés aunque la versión japonesa los tenga en español: se toman de ella.
+async function spanishFrom(link, dub) {
+  const sub = await englishSources((await englishLink(link)).url);
+  const track = inSpanish(sub.captions);
+  if (!track) return [];
+  const spanish = sub.captions.filter((t) => t.lang === "es");
+  const agree = (a, b) => sameTimes(a, b) || unknownTimes(a, b);
+  if (sameTimes(dub.intro, sub.intro) && agree(dub.outro, sub.outro)) return spanish;
+  const own = dub.captions.find((t) => t.lang === "en");
+  if (!own || track.format !== "vtt" || ![own, track].every((t) => hostOf(t.url).endsWith(SUBTITLES_HOST))) return [];
+  const headers = { Referer: `https://${ENGLISH_HOST}/` };
+  const [from, to] = await Promise.all([englishText(track.url, headers), englishText(own.url, headers)]);
+  const by = shiftBetween(cueStarts(from), cueStarts(to));
+  log("ingles: subtítulos en español", by === null ? "de otro corte: no calzan" : "corridos " + by + " ms");
+  if (by === null) return [];
+  return by ? [{ lang: "es", format: "vtt", text: shifted(from, by) }] : spanish;
+}
+
 // Los subtítulos van en claro aunque el video no: primero en español.
-async function englishTracks(url) {
-  try {
-    const ask = async (address, headers) => (await request(address, { headers, timeoutMs: 6000 })).text();
-    const [, id] = /data-id="(\d+)"/.exec(await ask(url, { Referer: ENGLISH_SITE + "/" })) || [];
-    const { tracks } = JSON.parse(await ask(`https://${ENGLISH_HOST}/stream/getSources?id=${id}`, { Referer: url, "X-Requested-With": "XMLHttpRequest" }));
-    const order = Object.values(TRACKS);
-    return (tracks || []).filter((t) => t.kind === "captions" && /^https:/.test(t.file))
-      .map((t) => ({ lang: TRACKS[(/^[A-Za-z]+/.exec(t.label) || [])[0]], url: t.file, format: /\.srt\b/.test(t.file) ? "srt" : "vtt", label: t.label }))
-      .filter((t) => t.lang).sort((a, b) => order.indexOf(a.lang) - order.indexOf(b.lang)).slice(0, 30);
-  } catch (e) {
+async function englishTracks(url, subLink) {
+  let dub;
+  try { dub = await englishSources(url); }
+  catch (e) {
     log("ingles: sin subtítulos:", e.code || "", e.message);
     return [];
+  }
+  if (inSpanish(dub.captions) || !subLink) return dub.captions;
+  try { return [...await spanishFrom(subLink, dub), ...dub.captions].slice(0, 30); }
+  catch (e) {
+    log("ingles: sin subtítulos en español:", e.code || "", e.message);
+    return dub.captions;
   }
 }
 
@@ -824,24 +914,48 @@ function skipOf(data) {
   return Object.keys(skip).length ? { skip } : {};
 }
 
+// { url, skip_data } de un servidor.
+async function englishLink(link) {
+  const { result } = JSON.parse(await englishPlay("/ajax/server?get=" + encodeURIComponent(link)));
+  if (hostOf(result.url) !== ENGLISH_HOST) throw kino.error("unavailable", "servidor no admitido: " + hostOf(result.url));
+  return result;
+}
+
 // "en:<id de Anikoto>:<ficha>:<capítulo>"; la copia de una película va sin ficha.
+async function englishServers(ref) {
+  const [, tip, number] = /^en:(\d+):(?:.*:)?([\d.]+)$/.exec(ref);
+  const chapter = (await englishChapters(tip)).find((e) => e.number === Number(number));
+  if (!chapter) throw kino.error("not_found", "sin capítulo " + number);
+  const html = await englishPart("/ajax/server/list?servers=" + encodeURIComponent(chapter.ids));
+  const linksOf = (type) => html.split('data-type="').filter((part) => part.startsWith(type + '"')).flatMap((part) => [...part.matchAll(/data-link-id="([^"]+)"/g)].map((m) => m[1]));
+  return { dub: linksOf("dub").slice(0, 3), sub: linksOf("sub")[0] };
+}
+
+const serversFor = (ref) => remember("servidores " + ref, () => englishServers(ref));
+const tracksFor = (ref, url, sub) => remember("subtítulos " + ref, () => englishTracks(url, sub));
+
+// Lo que se añade al aviso de que va a sonar en inglés; null si ese capítulo no está doblado.
+async function englishReading(ref) {
+  try {
+    const { dub: [link], sub } = await serversFor(ref);
+    const tracks = link ? await tracksFor(ref, (await englishLink(link)).url, sub) : [];
+    return inSpanish(tracks) ? " con subtítulos en español" : tracks.some((t) => t.lang === "en") ? ", solo con subtítulos en inglés" : "";
+  } catch (e) {
+    log("ingles: sin revisar subtítulos:", e.code || "", e.message);
+    return e.code === "not_found" ? null : "";
+  }
+}
+
 async function openEnglish(ref) {
   const started = Date.now();
-  const [, tip, number] = /^en:(\d+):(?:.*:)?([\d.]+)$/.exec(ref);
-  const list = await englishChapters(tip);
-  const chapter = list.find((e) => e.number === Number(number));
-  if (!chapter) throw kino.error("not_found", "sin capítulo " + number);
-  const servers = await englishPart("/ajax/server/list?servers=" + encodeURIComponent(chapter.ids));
-  const dub = servers.slice(servers.indexOf('data-type="dub"'));
-  const links = servers.includes('data-type="dub"') ? [...dub.matchAll(/data-link-id="([^"]+)"/g)].slice(0, 3) : [];
+  const { dub, sub } = await serversFor(ref);
   let last = kino.error("not_found", "sin servidores en inglés");
-  for (const [, link] of links) {
+  for (const link of dub) {
     if (Date.now() - started > ENGLISH_LIMIT) break;
     try {
-      const { result } = JSON.parse(await englishPlay("/ajax/server?get=" + encodeURIComponent(link)));
-      if (hostOf(result.url) !== ENGLISH_HOST) throw kino.error("unavailable", "servidor no admitido: " + hostOf(result.url));
+      const result = await englishLink(link);
       const [page, subtitles] = await Promise.all([
-        kino.browser.capture(result.url, { timeoutMs: 20000, headers: { Referer: ENGLISH_SITE + "/" } }), englishTracks(result.url),
+        kino.browser.capture(result.url, { timeoutMs: 20000, headers: { Referer: ENGLISH_SITE + "/" } }), tracksFor(ref, result.url, sub),
       ]);
       const [media] = page.media;
       if (!media) throw kino.error("unavailable", "la pagina no pidio video");
@@ -1151,10 +1265,13 @@ function agreeOn(ref, code) {
   catch (e) { log("idioma sin guardar:", e.code || "", e.message); }
 }
 
-function otherLanguage(ref, wanted, code) {
+// "reading" dice qué subtítulos trae la copia en inglés.
+function otherLanguage(ref, wanted, code, reading = "") {
   agreeOn(ref, code);
-  return kino.error("not_found", `película sin video en ${wanted}; hay en ${code}`, {
-    userMessage: `Esta película no tiene video disponible en ${SAID[wanted]}. Vuelve a tocar Reproducir para verla en ${SAID[code]}.`,
+  const movie = ref.startsWith(MOVIE);
+  return kino.error("not_found", `${movie ? "película" : "capítulo"} sin video en ${wanted}; hay en ${code}`, {
+    userMessage: movie ? `Esta película no tiene video disponible en ${SAID[wanted]}. Vuelve a tocar Reproducir para verla en ${SAID[code]}${reading}.`
+      : `Este episodio no tiene video en ${SAID[wanted]}. Vuelve atrás y tócalo otra vez para verlo en ${SAID[code]}${reading}.`,
   });
 }
 
@@ -1176,7 +1293,7 @@ export const resolve = guarded("resolve", async (asked) => {
   const errors = [];
   const tries = { left: MAX_CAPTURES };
   for (const [i, set] of sets.entries()) {
-    if (set.code && set.code !== wanted && set.code !== agreed) throw otherLanguage(asked, wanted, set.code);
+    if (set.code && set.code !== wanted && set.code !== agreed) throw otherLanguage(asked, wanted, set.code, (set.code === "E" && await englishReading(set.entries[0].url)) || "");
     // Las copias de otro idioma van sin su calidad: Kino baja solo a una más ligera y no debe cambiar el audio.
     const others = sets.slice(i + 1).flatMap((s) => s.entries.filter((e) => e.server.way !== "mega").map((e) => lazyCopy(asked, s.code, e)));
     const stream = await playSet(asked, set, others, errors, tries);
@@ -1219,20 +1336,35 @@ function sheetOf(ref) {
   return { id, number: Number(m[2]), slug: animes.get(id)?.versions.find((v) => v.id === id).slug || id + "/" + m[1] };
 }
 
-// El mismo capítulo en otro idioma del sitio o, si no lo hay, el doblaje al inglés. Null si no existe; si existe y falla, lanza su aviso.
+// El mismo capítulo en otro idioma del sitio o, si no lo hay, el doblaje al inglés; null si no existe. Pregunta antes de
+// cambiar; el permiso vale para toda la serie durante unas horas, para no cortar el paso al capítulo siguiente.
 async function otherChapter(asked) {
   const sheet = sheetOf(asked);
   if (!sheet) return null;
-  for (const version of otherVersions(sheet)) {
+  const wanted = codeOfSlug(sheet.slug);
+  const serie = "serie/" + sheet.id;
+  const versions = otherVersions(sheet);
+  const agreed = agreedCode(serie);
+  for (const version of versions.slice(Math.max(0, versions.findIndex((v) => v.code === agreed)))) {
+    if (agreed === "E") break;
+    // Se abre antes de ofrecerlo: así no se pregunta por un idioma que tampoco tiene video.
+    let stream;
     try {
       const chapter = (await chaptersOf(version, SITE_WAIT)).list.find((e) => e.number === sheet.number);
-      const stream = chapter && await playSet(asked, await chapterCopies(chapter.ref, version.code), [], [], { left: 1 });
-      if (stream) return stream;
+      stream = chapter && await playSet(asked, await chapterCopies(chapter.ref, version.code), [], [], { left: 1 });
     } catch (e) { log("otro idioma:", version.slug, e.code || "", e.message); }
+    if (stream && version.code !== agreed) throw otherLanguage(serie, wanted, version.code);
+    if (stream) return stream;
   }
   const english = await findEnglish(sheet);
   if (!english) return null;
-  return openCopy(`E|en:${english.tip}:${mainOf(sheet).slug}:${sheet.number}`);
+  const ref = `en:${english.tip}:${mainOf(sheet).slug}:${sheet.number}`;
+  if (agreed !== "E") {
+    const reading = await englishReading(ref);
+    if (reading === null) return null;
+    throw otherLanguage(serie, wanted, "E", reading);
+  }
+  return openCopy("E|" + ref);
 }
 
 const lazyCopy = (asked, code, { server, url }, label = server.name) => named({ label, ref: `${asked}|${code}|${url}` }, code);
