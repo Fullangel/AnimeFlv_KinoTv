@@ -18,7 +18,7 @@
 ## Qué incluye
 
 - **Un anime, todos sus idiomas:** cuando el sitio lo tiene en japonés con subtítulos y doblado al español (latino o castellano), sale una sola vez y el idioma se elige en su ficha. En las películas, el otro idioma aparece en la lista de servidores; si el idioma pedido no tiene video, el plugin avisa antes de reproducir otro, también en los capítulos de una serie.
-- **Botón «Idioma» en el reproductor:** muestra en qué idiomas está la serie y abre la ficha del que elijas.
+- **Botón «Idioma» en el reproductor:** dice en qué idioma suena la serie, muestra los demás y abre la ficha del que elijas. En el celular está arriba a la derecha, y la lista de episodios lleva el nombre del idioma.
 - **Sin huecos:** si al sitio le falta el video de un capítulo, se reproduce el mismo capítulo en otro idioma, y la lista lo dice antes de tocarlo. Una película que solo está en otro idioma lo avisa antes de abrirse.
 - **Más servidores, de otros sitios:** cada capítulo se busca también en anime-jl.net y animegratis.net, en el idioma elegido, y se reproduce la copia de mayor resolución que responda. Si tyanime.net no tiene el doblaje latino o castellano y anime-jl.net sí, aparece en el selector de idiomas.
 - **Doblaje al inglés**, de Anikoto, cuando el título lo tiene: aparece en el mismo selector, con los subtítulos disponibles (primero en español) y los tiempos para saltar la intro. Si el doblaje no trae español, se toma de la versión japonesa del mismo servidor cuando los tiempos calzan.

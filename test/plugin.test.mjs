@@ -267,6 +267,8 @@ test("la ficha ofrece los idiomas y marca el que abre", async () => {
     const { seasons, episodes } = await (await load()).episodes(ref);
     assert.deepEqual(seasons.map((s) => [s.ref, s.title]), [["2037/naruto", "Japonés (sub.)"], ["2546/naruto-latino", "Español latino"]]);
     assert.deepEqual(seasons.filter((s) => s.current).map((s) => s.id), [id]);
+    // El reproductor del celular saca el nombre del selector del número: solo lo lleva el idioma abierto.
+    assert.deepEqual(seasons.filter((s) => s.number === episodes[0].season).map((s) => s.id), [id]);
     assert.equal(episodes[0].ref, "51/ao-no-hako-1@" + id);
   }
   fakeKino({ [BASE + "/anime/12/ao-no-hako"]: animePage([1]) });
@@ -933,6 +935,28 @@ test("el boton de idioma del reproductor abre la ficha de cada idioma", async ()
   assert.equal(await textOf({ kind: "episode", ref: EPISODE }), "También está en español latino, inglés. Cámbialo en la ficha del anime.");
   assert.match(await textOf({ kind: "movie", ref: "pelicula/20/peli" }), /Servidor/);
   assert.match(await textOf({ kind: "episode", ref: "51/ao-no-hako-1@12", features }), /solo está en japonés/);
+});
+
+test("el reproductor dice el idioma que suena y su boton abre el panel", async () => {
+  fakeKino({ ...NARUTO, ...ENGLISH });
+  const plugin = await load();
+  const labels = async (context) => (await plugin.playerSlot(context)).items.map((i) => i.label);
+  assert.deepEqual(await labels({ kind: "episode", ref: EPISODE }), ["Idioma: Japonés"]);
+  assert.deepEqual(await labels({ kind: "episode", ref: "en:7:2037/naruto:1" }), ["Idioma: Inglés"]);
+  // Si se elige un servidor de otro idioma, lo dice.
+  assert.deepEqual(await labels({ kind: "episode", ref: EPISODE, playing: { label: "Latino · Byse" } }), ["Idioma: Latino"]);
+  assert.deepEqual(await labels({ kind: "episode", ref: EPISODE, playing: { label: "MP4Upload 1080p" } }), ["Idioma: Japonés"]);
+  for (const context of [{ kind: "movie", ref: "pelicula/20/peli" }, { kind: "episode", ref: "51/ao-no-hako-1@12" }, { foreign: true, live: false }, { kind: "episode", foreign: true, ref: "foreign:ab" }]) {
+    assert.deepEqual(await labels(context), []);
+  }
+  assert.deepEqual(await plugin.playerSlotAction({ id: "idioma" }), { openPanel: true });
+});
+
+test("los dominios de Byse que casi nunca responden van despues de los demas", async () => {
+  const silent = "https://byselapuix.com/e/1", good = "https://bysekoze.com/e/2";
+  fakeKino(inJapanese(silent, good), { capture: captureAny });
+  const { alternatives } = await (await load()).resolve(EPISODE);
+  assert.deepEqual(alternatives.map((c) => c.ref.split("/").pop()), ["1"]);
 });
 
 test("a un servidor que no respondio hace poco no se le vuelve a esperar", async () => {

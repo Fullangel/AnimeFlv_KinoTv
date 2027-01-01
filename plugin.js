@@ -651,13 +651,16 @@ export const episodes = guarded("episodes", async (ref) => {
   const series = await infoWithArt(html, shown.slug, false);
   if (lacking) series.overview = [lacking, series.overview].filter(Boolean).join("\n\n");
   if (shown !== wanted) series.overview = [`Todavía no hay capítulos en ${SAID[wanted.code]}: se muestran en ${SAID[shown.code]}.`, series.overview].filter(Boolean).join("\n\n");
-  // En el celular el selector solo dice «Temporada 1»: sin esta línea no se sabe que ahí están los idiomas.
-  if (versions.length > 1) series.overview = [`Idiomas: ${versions.map((v) => SAID[v.code]).join(", ")}. Cámbialo ${kino.device === "tv" ? "junto a los episodios" : "tocando «Temporada»"}.`, series.overview].filter(Boolean).join("\n\n");
+  if (versions.length > 1) series.overview = [`Idiomas: ${versions.map((v) => SAID[v.code]).join(", ")}. Cámbialo ${kino.device === "tv" ? "junto a los episodios" : "con el botón que lleva su nombre"}.`, series.overview].filter(Boolean).join("\n\n");
   return {
     series, episodes: list,
-    ...(versions.length > 1 ? { seasons: versions.map(({ current, code, ...v }) => (current ? { ...v, current } : v)) } : {}),
+    ...(versions.length > 1 ? { seasons: versions.map(({ current, code, ...v }) => (current ? { ...v, current, number: PLAYING_SEASON } : v)) } : {}),
   };
 });
+
+// En el celular el reproductor busca el nombre de la temporada por su número: sin él escribe «Temporada 1» en vez del idioma.
+// Solo lo lleva el que suena; a los demás Kino les añadiría «T1» al título.
+const PLAYING_SEASON = 1;
 
 // Los idiomas de un anime, con la ficha de cada uno; `asked` es la que se abrió y `shown` la del sitio que la respalda.
 function languagesOf(shown, asked, dubs, english, wanted) {
@@ -671,18 +674,39 @@ function languagesOf(shown, asked, dubs, english, wanted) {
   return versions.map((v) => ({ ...v, title: LANGUAGES[v.code] }));
 }
 
+const playingSheet = (ref) => (ENGLISH_REF.test(ref) || DUB_REF.test(ref) ? readRef(ref) : sheetOf(ref));
+
+async function languagesPlaying(asked) {
+  const [english, dubs] = await Promise.all([
+    asked.tip ? { tip: asked.tip } : findEnglish(asked).catch(() => null), dubSheets(asked, false).catch(() => []),
+  ]);
+  return languagesOf(asked, asked, dubs, english, asked);
+}
+
+// Kino pinta el botón del panel como un icono sin texto, en la TV y en el celular: este otro dice el idioma que suena.
+const SHORT = { J: "Japonés", L: "Latino", C: "Castellano", I: "Sub. inglés", E: "Inglés" };
+
+export const playerSlot = tracked("playerSlot", async (context) => {
+  const asked = !context.foreign && context.kind !== "movie" && playingSheet(ownRef(context.ref || "") || "");
+  const versions = asked ? await languagesPlaying(asked) : [];
+  if (versions.length < 2) return { items: [] };
+  const own = versions.find((v) => v.current).code;
+  // El servidor elegido puede ser de otro idioma: su nombre lo dice.
+  const code = [own, "J", "L", "C", "E"].find((c) => context.playing?.label?.startsWith((SPOKEN[c] || "Japonés") + " · ")) || own;
+  return { items: [{ id: "idioma", label: "Idioma: " + SHORT[code], icon: "language" }], refreshMs: 20000 };
+});
+
+export const playerSlotAction = async () => ({ openPanel: true });
+
 // Botón «Idioma» del reproductor. Cada idioma abre su ficha: la lista de capítulos que Kino pinta en un panel es siempre la
 // de la serie que suena, aunque se le pida otra.
 export const panel = tracked("panel", async (context) => {
   const ref = ownRef(context.ref) || "";
   const only = (text) => ({ title: "Idioma", elements: [{ type: "text", text }] });
   if (context.kind === "movie") return only("Los idiomas de una película están en el menú «Servidor» del reproductor.");
-  const asked = ENGLISH_REF.test(ref) || DUB_REF.test(ref) ? readRef(ref) : sheetOf(ref);
+  const asked = playingSheet(ref);
   if (!asked) return only("Abre la ficha del anime para ver sus idiomas.");
-  const [english, dubs] = await Promise.all([
-    asked.tip ? { tip: asked.tip } : findEnglish(asked).catch(() => null), dubSheets(asked, false).catch(() => []),
-  ]);
-  const versions = languagesOf(asked, asked, dubs, english, asked);
+  const versions = await languagesPlaying(asked);
   if (versions.length < 2) return only(`Este anime solo está en ${SAID[versions[0].code]}.`);
   // Con las pantallas de plugins apagadas Kino solo admite el panel sencillo, que no puede abrir una ficha.
   if (!context.features?.includes("screen")) return only(`También está en ${versions.filter((v) => !v.current).map((v) => SAID[v.code]).join(", ")}. Cámbialo en la ficha del anime.`);
@@ -1416,6 +1440,8 @@ const uqloadCheck = (url) => remember("existe " + url, async () => { await asser
 
 // Byse cambia de dominio a menudo; tarda unos 20 segundos en entregar el video.
 const BYSE = ["byselapuix.com", "bysezoxexe.com", "bysesukior.com", "bysekoze.com", "bysetayico.com", "byseraguci.com", "bysevepoin.com"];
+// Dominios de Byse que en el celular casi nunca entregan el video, aunque el archivo exista: van al final.
+const SILENT = new Set(["byselapuix.com", "bysesukior.com"]);
 
 // De mejor a peor. Fuera de la lista: DoodStream, Streamtape y Netu (verificación que Kino no pasa), Mail.ru, Drive y Habetar (dominio suspendido).
 const SERVERS = [
@@ -1718,14 +1744,15 @@ async function playSet(asked, { code, entries }, others, errors, tries) {
     if (settled()) ready();
   });
   await checks;
-  const captures = by("capture").filter((e) => !gone.has(e)).sort((a, b) => Boolean(trouble[a.url]) - Boolean(trouble[b.url]));
+  const doubtful = (e) => Boolean(trouble[e.url]) + SILENT.has(hostOf(e.url));
+  const captures = by("capture").filter((e) => !gone.has(e)).sort((a, b) => doubtful(a) - doubtful(b));
   const opened = () => entries.map((entry) => done.find((o) => o.entry === entry)).filter(Boolean).sort((a, b) => b.stream.height - a.stream.height);
   const slow = new Set();
   const bare = ({ seconds, size, ...stream }) => stream;
   // Primero lo que va bien; después lo lento, lo que falló hace poco y lo que aún no responde.
   const copiesBut = (used) => {
     const left = opened().filter((o) => o.entry !== used).map((o) => [slow.has(o), lazy(o.entry, o.stream.label)]);
-    const rest = captures.filter((e) => e !== used).map((e) => [Boolean(trouble[e.url]), lazy(e)]);
+    const rest = captures.filter((e) => e !== used).map((e) => [doubtful(e), lazy(e)]);
     return [...left, ...rest].sort((a, b) => a[0] - b[0]).map(([, copy]) => copy).concat([...waiting].map((e) => lazy(e)));
   };
 
