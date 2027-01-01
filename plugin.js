@@ -1025,7 +1025,7 @@ async function captureStream(url) {
   return { ...first, alternatives: rest };
 }
 
-// De mejor a peor. Fuera de la lista: Byse, DoodStream y Streamtape (verificación que Kino no pasa), Mail.ru y Drive.
+// De mejor a peor. Fuera de la lista: Byse, DoodStream y Streamtape (verificación que Kino no pasa), Mail.ru, Drive y Habetar (dominio suspendido).
 const SERVERS = [
   { host: "www.mp4upload.com", name: "MP4Upload", way: "direct", open: (url) => fileStream(url, /<video\b[^>]*\bsrc="(https:[^"]+)"/i, "https://www.mp4upload.com/") },
   { host: "www.yourupload.com", name: "YourUpload", way: "direct", open: (url) => fileStream(url, /\bfile:\s*'(https:[^']+)'/i, "https://www.yourupload.com/") },
@@ -1033,7 +1033,6 @@ const SERVERS = [
   { host: "sendvid.com", name: "Sendvid", way: "direct", open: (url) => fileStream(url, /<source\b[^>]*\bsrc="(https:[^"]+)"/i, "https://sendvid.com/") },
   { host: "mega.nz", name: "MEGA", way: "mega", open: megaStream },
   { host: "playnixes.com", name: "Playnixes", way: "capture", open: (url) => captureStream(url) },
-  { host: "habetar.com", name: "Habetar", way: "capture", open: (url) => captureStream(url) },
   // Uqload va al final: en la app abrió la página, pero falló la conexión con su servidor de video (causa sin conocer).
   { host: "uqload.vc", name: "Uqload", way: "capture", open: (url) => captureStream(url) },
   { host: "uqload.cx", name: "Uqload", way: "capture", open: (url) => captureStream(url) },

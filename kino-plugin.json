@@ -1,7 +1,7 @@
 {
   "id": "tyanime",
   "name": "Nakama",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "apiVersion": 37,
   "entry": "plugin.js",
   "description": "Anime en una sola ficha: elige japonés con subtítulos, español latino, castellano o inglés cuando el título los tiene. Series, películas y OVA, con varios servidores de video, tops por género y recomendaciones de AniList. No pide cuenta. Plugin no oficial.",
@@ -33,7 +33,6 @@
     "uqload.vc",
     "uqload.cx",
     "playnixes.com",
-    "habetar.com",
     "anikoto.cz",
     "megaplay.buzz",
     "graphql.anilist.co"
@@ -188,6 +187,6 @@
   },
   "signature": {
     "authorKey": "b02f1b9abe04f2d9fd8e75a97044cf25e399cb5bb2c5ec4e875c6666e307a5a6",
-    "value": "c529ccb88461072571e6bb87267ae7808c1f5d8b2716b9e06b4c3d3f4ab05e923203ed09ef657c3fde30eccf0cd8a958854272e9da63ca9f26e8f515639b8709"
+    "value": "ce632c1557d21acf3fc3eba0ae45b08ebde27e507ba405cfd72769eadd89ac47c1abb67ea28a3ebe2d3ada015d2c7026ece486dc60775e1959f9401cbd119b05"
   }
 }

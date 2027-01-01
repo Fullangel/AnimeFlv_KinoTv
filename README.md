@@ -69,7 +69,7 @@ Para mostrar la nota, los géneros y las recomendaciones, el plugin le envía a 
 | --- | --- |
 | MP4Upload, YourUpload, OK.ru, Sendvid | Primera opción |
 | MEGA | Automático, cuando ninguno de los anteriores funciona; no aparece en la lista de servidores |
-| Playnixes, Habetar, Uqload | Alternativas |
+| Playnixes, Uqload | Alternativas |
 | MegaPlay | Doblaje al inglés |
 
 ## Problemas conocidos
@@ -104,7 +104,7 @@ node scripts/capitulos-sin-video.mjs                       # rehace la lista de 
 
 Las pruebas automáticas no usan la red: `node --test test/plugin.test.mjs`.
 
-Playnixes, Habetar, Uqload y MegaPlay usan el navegador oculto de Kino, así que solo se pueden probar en la app.
+Playnixes, Uqload y MegaPlay usan el navegador oculto de Kino, así que solo se pueden probar en la app.
 
 | Archivo | Contenido |
 | --- | --- |

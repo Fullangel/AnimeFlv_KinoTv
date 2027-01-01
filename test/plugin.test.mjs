@@ -193,7 +193,7 @@ const withVideo = (url) => ({
 });
 
 test("una pelicula se reproduce con su unico capitulo y deja las copias listas", async () => {
-  const url = "https://habetar.com/e/x";
+  const url = "https://playnixes.com/e/x";
   const capture = async () => ({ finalUrl: url, media: [{ url: "https://cdn.x/v.m3u8", headers: {} }] });
   fakeKino({ ...withVideo(url), [url]: "ok" }, { capture });
   const plugin = await load();
@@ -203,12 +203,12 @@ test("una pelicula se reproduce con su unico capitulo y deja las copias listas",
 });
 
 test("cuando no hay video el aviso dice el motivo", async () => {
-  const habetar = "https://habetar.com/e/x";
+  const playnixes = "https://playnixes.com/e/x";
   const cases = [
-    [withVideo("https://otro.com/x"), /no puede reproducir/], [{ ...withVideo(habetar), "https://w/1": 500 }, /no respondieron/],
-    [{ ...withVideo(habetar), [habetar]: 404 }, /borrado/],
+    [withVideo("https://otro.com/x"), /no puede reproducir/], [{ ...withVideo(playnixes), "https://w/1": 500 }, /no respondieron/],
+    [{ ...withVideo(playnixes), [playnixes]: 404 }, /borrado/],
     [{ [BASE + "/episodio/51/ao-no-hako-1"]: { status: 500, body: "Attempt to read property player_url on null" } }, /todavía no tiene el video de este capítulo/],
-    [{ [BASE + "/episodio/51/ao-no-hako-1"]: 500 }, /fuera de servicio/], [{ ...withVideo(habetar), [habetar]: "ok" }, /navegador oculto/],
+    [{ [BASE + "/episodio/51/ao-no-hako-1"]: 500 }, /fuera de servicio/], [{ ...withVideo(playnixes), [playnixes]: "ok" }, /navegador oculto/],
   ];
   for (const [pages, phrase] of cases) {
     fakeKino(pages);
@@ -299,7 +299,7 @@ test("los filtros de lista y genero se combinan y lo desconocido se rechaza", as
 });
 
 test("una pelicula ofrece los demas idiomas como copias, sin su calidad", async () => {
-  const embeds = { 2098: "https://habetar.com/e/jp", 3209: "https://habetar.com/e/es" };
+  const embeds = { 2098: "https://playnixes.com/e/jp", 3209: "https://playnixes.com/e/es" };
   const pages = {};
   for (const [id, slug] of [[2098, "sen-to-chihiro-no-kamikakushi"], [3209, "el-viaje-de-chihiro-latino"]]) {
     pages[`${BASE}/anime/${id}/${slug}`] = `<ul class="episodes-list"><a href="${BASE}/episodio/7${id}/x-1">x</a></ul>`;
@@ -315,7 +315,7 @@ test("una pelicula ofrece los demas idiomas como copias, sin su calidad", async 
     const stream = await plugin.resolve(ref);
     return { url: stream.url, label: stream.label, copies: stream.alternatives.map((c) => c.label), again: stream.alternatives[0] && (await plugin.resolve(stream.alternatives[0].ref)).label };
   };
-  assert.deepEqual(await play(), { url: "https://cdn.x/jp.m3u8", label: "Japonés · Habetar", copies: ["Latino · Habetar"], again: "Latino · Habetar" });
+  assert.deepEqual(await play(), { url: "https://cdn.x/jp.m3u8", label: "Japonés · Playnixes", copies: ["Latino · Playnixes"], again: "Latino · Playnixes" });
   assert.equal((await play(undefined, "pelicula/3209/el-viaje-de-chihiro-latino")).url, "https://cdn.x/es.m3u8");
   // Sin video en el idioma pedido se avisa cuál hay, y solo al volver a tocar se reproduce.
   pages[embeds[2098]] = 404;
@@ -323,7 +323,7 @@ test("una pelicula ofrece los demas idiomas como copias, sin su calidad", async 
   await assert.rejects((await load()).resolve(JAPANESE), (e) => e.userMessage === "Esta película no tiene video disponible en japonés. Vuelve a tocar Reproducir para verla en español latino." && e.userMessage.length <= 160);
   fakeKino(pages, { capture, storage });
   const again = await (await load()).resolve(JAPANESE);
-  assert.deepEqual([again.url, again.label], ["https://cdn.x/es.m3u8", "Latino · Habetar"]);
+  assert.deepEqual([again.url, again.label], ["https://cdn.x/es.m3u8", "Latino · Playnixes"]);
   // El permiso vale para ese título y por un rato.
   storage.set("otroidioma", JSON.stringify({ ...JSON.parse(storage.get("otroidioma")), at: Date.now() - 7 * 60 * MINUTE }));
   await assert.rejects((await load()).resolve(JAPANESE), (e) => /Vuelve a tocar/.test(e.userMessage));
@@ -343,7 +343,7 @@ test("la ficha de una pelicula dice en que idioma suena si falta el suyo, y se r
   const damnation = "5048/resident-evil-damnation-castellano";
   fakeKino({}, {});
   const [main] = (await load()).animes.get(5048).versions;
-  const japanese = "habetar.com/e/jp";
+  const japanese = "playnixes.com/e/jp";
   fakeKino({
     [`${BASE}/anime/${damnation}`]: animePage([]), [`${BASE}/anime/${main.slug}`]: animePage([1]),
     [BASE + "/episodio/51/ao-no-hako-1"]: player("https://w/1"), "https://w/1": wrapper("https://" + japanese), ["https://" + japanese]: "ok",
@@ -351,7 +351,7 @@ test("la ficha de una pelicula dice en que idioma suena si falta el suyo, y se r
   const plugin = await load();
   const { overview } = await plugin.details("pelicula/" + damnation);
   assert.match(overview, /^Se reproduce en japonés: no hay video en español castellano\.\n\nUna historia\./);
-  assert.equal((await plugin.resolve("pelicula/" + damnation)).label, "Japonés · Habetar");
+  assert.equal((await plugin.resolve("pelicula/" + damnation)).label, "Japonés · Playnixes");
   fakeKino({ [`${BASE}/anime/3344/ponyo-latino`]: animePage([1]) });
   const ponyo = (await load());
   const others = ponyo.animes.get(3344)?.versions.filter((v) => v.id !== 3344) || [];
@@ -427,7 +427,7 @@ test("las secciones del Inicio y el widget salen de la portada", async () => {
 });
 
 // ---------- seguir viendo ----------
-const CHAPTER = "https://habetar.com/e/x";
+const CHAPTER = "https://playnixes.com/e/x";
 const PLAYED = {
   ...NARUTO, [BASE + "/episodio/51/ao-no-hako-1"]: `<h1 class="anime-title text-center">Naruto - Episodio 1</h1><a href="${BASE}/anime/2037/naruto">x</a>` + player("https://w/1"),
   "https://w/1": wrapper(CHAPTER), [CHAPTER]: "ok",
