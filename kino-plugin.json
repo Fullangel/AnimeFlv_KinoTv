@@ -1,36 +1,182 @@
 {
   "id": "tyanime",
-  "name": "TYanime",
-  "version": "1.0.2",
+  "name": "Nakama",
+  "version": "2.0.0",
   "apiVersion": 37,
   "entry": "plugin.js",
-  "description": "Anime de tyanime.net: series, películas y OVA, con portada propia, buscador, categorías por género y varios servidores de video. No pide cuenta. Plugin no oficial.",
+  "description": "Anime en una sola ficha: elige japonés con subtítulos, español latino, castellano o inglés cuando el título los tiene. Series, películas y OVA, con varios servidores de video. No pide cuenta. Plugin no oficial.",
   "author": "Fullangel",
   "homepage": "https://tyanime.net/",
   "icon": "icon.png",
-  "categories": ["anime"],
+  "screenshots": [
+    "previews/1.jpg",
+    "previews/2.jpg",
+    "previews/3.jpg",
+    "previews/4.jpg"
+  ],
+  "categories": [
+    "anime"
+  ],
   "hosts": [
-    "tyanime.net", "*.giolandscaping.com",
-    "*.mp4upload.com", "www.yourupload.com", "vidcache.net", "*.vidcache.net",
-    "ok.ru", "sendvid.com", "*.sendvid.com",
-    "g.api.mega.co.nz", "*.userstorage.mega.co.nz",
-    "uqload.vc", "uqload.cx", "playnixes.com", "habetar.com"
+    "tyanime.net",
+    "image.tmdb.org",
+    "*.giolandscaping.com",
+    "*.mp4upload.com",
+    "www.yourupload.com",
+    "vidcache.net",
+    "*.vidcache.net",
+    "ok.ru",
+    "sendvid.com",
+    "*.sendvid.com",
+    "g.api.mega.co.nz",
+    "*.userstorage.mega.co.nz",
+    "uqload.vc",
+    "uqload.cx",
+    "playnixes.com",
+    "habetar.com",
+    "anikoto.cz",
+    "megaplay.buzz"
   ],
   "browser": true,
   "streamHosts": "any",
-  "capabilities": ["search", "home", "browse", "episodes", "resolve", "screen", "byteSource"],
-  "section": { "label": "TYanime" },
+  "capabilities": [
+    "search",
+    "home",
+    "browse",
+    "episodes",
+    "resolve",
+    "screen",
+    "byteSource",
+    "progress",
+    "library",
+    "homeWidget",
+    "download",
+    "schedule",
+    "notifications"
+  ],
+  "section": {
+    "label": "Nakama"
+  },
   "screen": {
-    "label": "TYanime",
+    "label": "Nakama",
     "iconFile": "menu-icon.png",
     "menuOpens": "screen"
   },
-  "color": "#00B5E2",
+  "color": "#FF5D73",
   "theme": {
-    "accent": "#00B5E2",
+    "accent": "#FF5D73",
     "onAccent": "#09090B",
     "background": "#09090B",
-    "surface": "#19191F"
+    "surface": "#19191F",
+    "highlight": "#FF5D73"
   },
-  "settings": []
+  "settings": [
+    {
+      "key": "idioma",
+      "type": "select",
+      "label": "Idioma preferido",
+      "hint": "Con el que se abre un anime que está en varios. En su ficha puedes cambiarlo.",
+      "default": "japones",
+      "options": [
+        {
+          "value": "japones",
+          "label": "Japonés con subtítulos"
+        },
+        {
+          "value": "latino",
+          "label": "Español latino"
+        },
+        {
+          "value": "castellano",
+          "label": "Español castellano"
+        }
+      ]
+    },
+    {
+      "key": "avisos",
+      "type": "toggle",
+      "label": "Avisar de episodios nuevos",
+      "hint": "En la campanita, de los animes que ves o guardas en favoritos.",
+      "default": true
+    }
+  ],
+  "jobs": [
+    {
+      "id": "capitulos",
+      "label": {
+        "es": "Buscar episodios nuevos",
+        "en": "Look for new episodes"
+      },
+      "everyMin": 360,
+      "everyOptions": [
+        180,
+        360,
+        720,
+        1440
+      ],
+      "enabledBy": "avisos"
+    }
+  ],
+  "enhancements": {
+    "44": {
+      "capabilities": [
+        "homeSections"
+      ],
+      "homeSections": [
+        {
+          "id": "episodios",
+          "title": "Últimos episodios de anime",
+          "icon": "tv",
+          "tabs": [
+            "foryou",
+            "series",
+            "anime"
+          ]
+        },
+        {
+          "id": "espanol",
+          "title": "Anime doblado al español",
+          "icon": "language",
+          "tabs": [
+            "foryou",
+            "series",
+            "anime"
+          ]
+        },
+        {
+          "id": "emision",
+          "title": "Anime en emisión",
+          "icon": "bolt",
+          "tabs": [
+            "foryou",
+            "series",
+            "anime"
+          ]
+        },
+        {
+          "id": "peliculas",
+          "title": "Películas de anime",
+          "icon": "movie",
+          "tabs": [
+            "foryou",
+            "movies",
+            "anime"
+          ]
+        },
+        {
+          "id": "portada",
+          "kind": "cover",
+          "title": "Destacados de Nakama",
+          "icon": "magic",
+          "tabs": [
+            "anime"
+          ]
+        }
+      ]
+    }
+  },
+  "signature": {
+    "authorKey": "b02f1b9abe04f2d9fd8e75a97044cf25e399cb5bb2c5ec4e875c6666e307a5a6",
+    "value": "0ac5a96d1fd27042144846d8ac7b0d1a37e8f94b30e72947643e455c26d392c4abc1fa862e469519c6ef1b42c8fbc1928f998bd46e0eebcc09f12c7d8877a501"
+  }
 }

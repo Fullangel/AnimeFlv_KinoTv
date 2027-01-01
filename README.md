@@ -1,30 +1,38 @@
 <p align="center">
-  <img src="icon.png" alt="TYanime" width="160">
+  <img src="icon.png" alt="Nakama" width="160">
 </p>
 
-<h1 align="center">TYanime para Kino TV</h1>
+<h1 align="center">Nakama para Kino TV</h1>
 
 <p align="center">
-  Anime de <a href="https://tyanime.net/">tyanime.net</a> dentro de Kino, en el celular y en la TV.
+  Un anime, una ficha y el idioma que elijas. En Kino, en el celular y en la TV.
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-Apache%202.0-blue" alt="Licencia Apache 2.0"></a>
-  <img src="https://img.shields.io/badge/Kino-0.9.96%20o%20superior-00B5E2" alt="Kino 0.9.96 o superior">
+  <img src="https://img.shields.io/badge/Kino-0.9.96%20o%20superior-FF5D73" alt="Kino 0.9.96 o superior">
 </p>
 
-> Plugin no oficial, hecho por la comunidad. No está afiliado a TYanime ni a Kino.
+> Plugin no oficial, hecho por la comunidad. No está afiliado a TYanime, a Anikoto ni a Kino. Hasta la 1.0.2 se llamaba TYanime.
 
 ## Qué incluye
 
-- **Portada propia** con destacados, últimos episodios y animes agregados.
-- **Filas en el Inicio de Kino** con las novedades del sitio.
+- **Un anime, todos sus idiomas:** cuando el sitio lo tiene en japonés con subtítulos y doblado al español (latino o castellano), sale una sola vez y el idioma se elige en su ficha. En las películas, el otro idioma aparece en la lista de servidores.
+- **Doblaje al inglés**, de Anikoto, cuando el título lo tiene: aparece en el mismo selector, con los subtítulos disponibles (primero en español) y los tiempos para saltar la intro.
+- **Portada propia** con destacados y pestañas: Inicio, En español, Películas y En emisión.
+- **Seguir viendo**, con el episodio y el tiempo que falta.
+- **Filas en el Inicio de Kino**, y con Kino 1.2.0 o superior, secciones que puedes agregar a tu Inicio en el celular.
+- **Widget** para la pantalla de inicio del celular con los últimos episodios.
+- **Avisos** de episodios nuevos de lo que ves o guardas en favoritos.
+- **Descargas** para ver sin conexión, si el servidor lo permite.
 - **Buscador** en todo el catálogo, también por títulos alternativos.
-- **Categorías:** en emisión, películas, OVA y géneros.
-- **Fichas** con sinopsis, póster y capítulos disponibles.
+- **Categorías:** doblados al español, en emisión, películas, OVA y géneros.
+- **Fichas** con sinopsis, géneros, año, otros títulos y capítulos disponibles.
+- **Películas** que se reproducen directo desde su ficha; las que el sitio divide en partes se muestran como capítulos.
+- **Portada de respaldo:** si tyanime.net no responde, se muestra la última guardada (hasta 7 días).
 - **Varios servidores de video:** empieza por el de mayor resolución y la muestra junto a su nombre ("MP4Upload 1080p"). Si uno falla, prueba otro.
 
-No pide cuenta ni necesita configuración.
+No pide cuenta. En los ajustes del plugin puedes elegir el idioma preferido y apagar los avisos.
 
 ## Instalación
 
@@ -44,6 +52,10 @@ Si tenías una versión anterior a la 1.0.0, desinstálala primero: el plugin ca
 | Permiso | Para qué se usa |
 | --- | --- |
 | Abrir páginas web ocultas | Algunos servidores arman la dirección del video con sus propios scripts, y hay que abrir su página para obtenerla. |
+| Leer lo que has visto y guardado | Solo para «Seguir viendo» y para saber de qué animes avisarte. El plugin no lo envía a ningún sitio. |
+| Ejecutarse en segundo plano | Para buscar episodios nuevos cada seis horas. Viene apagado hasta que lo actives. |
+| Mostrar avisos en la campanita | Para avisar de esos episodios. |
+| Descargar videos | Para verlos sin conexión. |
 | Reproducir video desde cualquier servidor | Los servidores cambian con frecuencia el dominio desde el que entregan el video. |
 
 ## Servidores
@@ -53,6 +65,7 @@ Si tenías una versión anterior a la 1.0.0, desinstálala primero: el plugin ca
 | MP4Upload, YourUpload, OK.ru, Sendvid | Primera opción |
 | MEGA | Automático, cuando ninguno de los anteriores funciona; no aparece en la lista de servidores |
 | Playnixes, Habetar, Uqload | Alternativas |
+| MegaPlay | Doblaje al inglés |
 
 ## Problemas conocidos
 
@@ -60,8 +73,11 @@ Si tenías una versión anterior a la 1.0.0, desinstálala primero: el plugin ca
 - No se admiten los servidores que piden un captcha o una verificación del navegador (Byse, DoodStream y Streamtape).
 - MEGA limita la descarga gratuita por conexión y no permite cambiar de servidor durante el video.
 - Uqload puede fallar al conectar con su servidor de video.
+- De muchos animes el sitio solo tiene una versión, y el doblaje puede tener menos episodios que el japonés.
+- El inglés tarda unos 10 segundos en empezar, y solo se ofrece si el título se llama igual en los dos sitios.
+- Kino llama «temporadas» a la lista de idiomas de la ficha.
 - Algunos animes se anuncian en el sitio antes de tener capítulos.
-- Un cambio en tyanime.net puede dejar de mostrar contenido hasta que se actualice el plugin.
+- Un cambio en tyanime.net o en anikoto.cz puede dejar de mostrar contenido hasta que se actualice el plugin.
 
 Si algo falla, [abre un issue](https://github.com/Fullangel/TYAnime_KinoTv/issues) con el título y el capítulo, tu versión de Kino, el dispositivo y el registro de errores del plugin.
 
@@ -75,25 +91,30 @@ node sdk/run.mjs . home                                    # filas del Inicio
 node sdk/run.mjs . search "naruto"                         # búsqueda
 node sdk/run.mjs . episodes 6029/fudanshi-koukou-seikatsu  # capítulos de un anime
 node sdk/run.mjs . resolve 92242/fudanshi-koukou-seikatsu-1   # video de un capítulo
-node sdk/run.mjs --state '{"ready":true}' . screen         # portada propia
+node sdk/run.mjs --state '{"tab":"inicio"}' . screen       # portada propia
+node scripts/idiomas.mjs                                   # rehace la tabla de versiones por idioma
 ```
 
-Playnixes, Habetar y Uqload usan el navegador oculto de Kino, así que solo se pueden probar en la app.
+Las pruebas automáticas no usan la red: `node --test test/plugin.test.mjs`.
+
+Playnixes, Habetar, Uqload y MegaPlay usan el navegador oculto de Kino, así que solo se pueden probar en la app.
 
 | Archivo | Contenido |
 | --- | --- |
 | `kino-plugin.json` | Manifiesto: versión, permisos y servidores |
 | `plugin.js` | Código del plugin |
 | `icon.png`, `menu-icon.png` | Iconos de la tienda y del menú |
+| `scripts/idiomas.mjs` | Busca qué fichas del sitio son el mismo anime en otro idioma y actualiza la tabla de `plugin.js` |
+| `test/` | Pruebas automáticas |
 | `sdk/`, `examples/`, `fixtures/`, `contract.json`, `kino.d.ts` | SDK de Kino, de [kinotvapp](https://github.com/kinotvapp/kino-plugins) |
 
-Para publicar un cambio hay que subir `version` en `kino-plugin.json`; sin eso, Kino no lo ofrece como actualización. La referencia completa está en la [documentación de plugins de Kino](https://kinotvapp.github.io/kino-plugins/).
+Para publicar un cambio hay que subir `version` en `kino-plugin.json`; sin eso, Kino no lo ofrece como actualización. Desde la 1.1.0 el plugin va firmado: después de cualquier cambio hay que volver a firmarlo con la misma clave (`node sdk/seal.mjs --sign --repo Fullangel/TYAnime_KinoTv --key <clave>`). La referencia completa está en la [documentación de plugins de Kino](https://kinotvapp.github.io/kino-plugins/).
 
 ## Aviso legal
 
-Este plugin no aloja, sube ni distribuye videos: solo enlaza contenido publicado por terceros en tyanime.net y en servidores externos. Cada persona es responsable de usarlo conforme a las leyes de su país. Los reclamos sobre un video deben dirigirse al sitio que lo aloja.
+Este plugin no aloja, sube ni distribuye videos: solo enlaza contenido publicado por terceros en tyanime.net, anikoto.cz y servidores externos. Cada persona es responsable de usarlo conforme a las leyes de su país. Los reclamos sobre un video deben dirigirse al sitio que lo aloja.
 
-El nombre y el logo de TYanime pertenecen a sus dueños.
+Los nombres de TYanime y Anikoto pertenecen a sus dueños.
 
 ## Licencia
 

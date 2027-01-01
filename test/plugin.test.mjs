@@ -1,0 +1,526 @@
+// Pruebas de plugin.js sin red: el sitio, sus servidores y Kino se simulan.
+//   node --test test/plugin.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+// Cada carga es un motor nuevo de Kino: la memoria del plugin empieza vacía y solo queda el almacén.
+const SOURCE = readFileSync(new URL("../plugin.js", import.meta.url), "utf8");
+let loads = 0;
+const load = () => import("data:text/javascript;charset=utf-8," + encodeURIComponent(`${SOURCE}\nexport { artQuery, animes, nameOf };\n// ${loads++}`));
+
+const BASE = "https://tyanime.net";
+const MINUTE = 60 * 1000;
+const kinoError = (code, message, extra) => Object.assign(new Error(message), { code, ...extra });
+
+// `pages` relaciona cada dirección con su HTML, un número de estado o un error que se lanza.
+function fakeKino(pages = {}, { storage = new Map(), tmdb, capture, idioma, progress, watched = [], saved = [], device = "phone", posted = [] } = {}) {
+  const requests = [];
+  globalThis.kino = {
+    log() {},
+    error: kinoError,
+    sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+    config: { get: (k) => (k === "idioma" ? idioma : undefined) },
+    device, appVersion: "1.3.0",
+    library: { watched: async () => watched, saved: async () => saved },
+    notifications: { post: async (n) => void posted.push(n) },
+    ...(progress ? { progress: { get: async (id) => progress.get(id) ?? null, set: async (p) => void progress.set(p.id, JSON.parse(JSON.stringify(p))), list: async () => [...progress.values()].reverse() } } : {}),
+    storage: { get: (k) => storage.get(k) ?? null, set: (k, v) => void storage.set(k, v) },
+    async fetch(url, { timeoutMs } = {}) {
+      requests.push({ url, timeoutMs });
+      const answer = pages[url];
+      if (answer === undefined) throw kinoError("network", "caido");
+      if (answer instanceof Error) throw answer;
+      const status = typeof answer === "number" ? answer : 200;
+      return { ok: status < 400, status, text: () => (status < 400 ? answer : "") };
+    },
+    browser: { capture: capture || (async () => { throw kinoError("browser_unavailable", "sin navegador"); }) },
+    ...(tmdb ? { tmdb } : {}),
+  };
+  return { requests, storage };
+}
+
+const card = (id, slug, title, type) => `<article class="anime"><a href="${BASE}/anime/${id}/${slug}"><img src="${BASE}/covers/${id}.jpg">
+  ${type ? `<span class="anime-type-peli">${type}</span>` : ""}<h3 class="title">${title}</h3></a></article>`;
+const chapterCard = (id, slug, title, n) => `<article class="episode"><a href="${BASE}/episodio/9${id}/${slug}-${n}"><img src="${BASE}/covers/${id}.jpg">
+  <h3 class="title">${title} - Episodio ${n}</h3></a></article>`;
+const FRONT = `<section>Últimos Episodios ${chapterCard(10, "serie", "Serie", 7)}${chapterCard(20, "peli", "Peli", 1)}</section>
+  <section>Últimos Animes ${card(20, "peli", "Peli", "Película")}${card(11, "otra", "Otra")}</section>`;
+const animePage = (chapters) => `<h1 class="title">Ao no Hako</h1><span class="season">Temporada Otoño-2026 </span>
+  <p class="genres"><span><a href=" ">Romance</a></span><span><a href=" ">Deportes</a></span><span><a href=" ">Latino-Español</a></span></p>
+  <span class="year">Blue Box</span><span class="year">アオのハコ</span><p class="sinopsis">Una historia.</p>
+  <ul class="episodes-list">${chapters.map((n) => `<li><a href="${BASE}/episodio/5${n}/ao-no-hako-${n}">x</a></li>`).join("")}</ul>`;
+const directory = (query, page = 1) => `${BASE}/directorio?${query}&page=${page}`;
+
+function age(storage, ms) {
+  const kept = JSON.parse(storage.get("portada2"));
+  storage.set("portada2", JSON.stringify({ ...kept, at: kept.at - ms }));
+}
+
+test("la portada se guarda y se reutiliza mientras es reciente", async () => {
+  const { storage, requests } = fakeKino({ [BASE]: FRONT });
+  const rows = await (await load()).home();
+  assert.deepEqual(rows.map((r) => r.id), ["episodios", "animes"]);
+  assert.deepEqual(await (await load()).home(), JSON.parse(JSON.stringify(rows)));
+  assert.equal(requests.length, 4);
+  age(storage, 11 * MINUTE);
+  await (await load()).home();
+  assert.equal(requests.length, 8);
+});
+
+test("los destacados salen de los ultimos episodios, nunca de un anime sin capitulos", async () => {
+  fakeKino({ [BASE]: FRONT });
+  const { hero } = await (await load()).section();
+  assert.equal(hero.title, "Serie");
+  const plugin = await load();
+  const { state } = await plugin.screenEvent({ name: "open" });
+  for (const caps of [["immersive"], []]) {
+    const drawn = JSON.stringify(await plugin.screen({ state, caps }));
+    const stars = drawn.split('"labelText":"Ver ahora"').slice(1).map((s) => /"ref":"([^"]+)"/.exec(s)[1]);
+    assert.deepEqual(stars, ["10/serie", "pelicula/20/peli"]);
+  }
+  // Sin episodios no hay destacados, pero las filas siguen.
+  fakeKino({ [BASE]: `<section>Últimos Animes ${card(11, "otra", "Otra")}</section>` });
+  const bare = await (await load()).section();
+  assert.equal(bare.hero, undefined);
+  assert.deepEqual(bare.rows.map((r) => r.id), ["animes"]);
+});
+
+test("con el sitio caido, lento o irreconocible sale la ultima portada buena", async () => {
+  const { storage } = fakeKino({ [BASE]: FRONT });
+  await (await load()).home();
+  age(storage, 24 * 60 * MINUTE);
+  const saved = storage.get("portada2");
+  for (const answer of [undefined, 503, kinoError("timeout", "lento"), "<h1>Mantenimiento</h1>"]) {
+    fakeKino({ [BASE]: answer }, { storage });
+    assert.equal((await (await load()).home()).length, 2);
+    assert.equal(storage.get("portada2"), saved);
+  }
+});
+
+test("sin copia guardada, cada fallo tiene su frase", async () => {
+  const cases = [[undefined, /conexión a internet/], [503, /fuera de servicio/], [429, /demasiadas consultas/],
+    [kinoError("timeout", "lento"), /tardando/], ["<h1>x</h1>", /No se pudo leer/]];
+  for (const [answer, phrase] of cases) {
+    fakeKino({ [BASE]: answer });
+    await assert.rejects((await load()).home(), (e) => phrase.test(e.userMessage));
+  }
+});
+
+test("una copia ilegible o un almacen lleno no impiden la portada", async () => {
+  for (const broken of ["{roto", "null", "{}"]) {
+    fakeKino({ [BASE]: FRONT }, { storage: new Map([["portada2", broken]]) });
+    kino.storage.set = () => { throw kinoError("too_large", "lleno"); };
+    assert.equal((await (await load()).home()).length, 2);
+  }
+});
+
+test("las esperas caben en los limites de Kino", async () => {
+  const { requests } = fakeKino();
+  const plugin = await load();
+  await assert.rejects(plugin.home());
+  assert.ok(requests[0].timeoutMs + 4000 < 18000);
+  requests.length = 0;
+  await assert.rejects(plugin.search({ q: "naruto" }), (e) => /conexión/.test(e.userMessage));
+  assert.ok(requests[0].timeoutMs < 15000);
+});
+
+test("la pantalla abre con la portada guardada y conserva su arte", async () => {
+  const tmdb = async () => ({ results: [{ media_type: "tv", genre_ids: [16], backdrop_path: "/b.jpg", poster_path: "/p.jpg" }] });
+  const device = { device: "phone", caps: ["immersive"] };
+  const { storage } = fakeKino({ [BASE]: FRONT }, { tmdb });
+  await (await load()).screenEvent({ name: "open" });
+  age(storage, 24 * 60 * MINUTE);
+  fakeKino({}, { storage });
+  const plugin = await load();
+  const { state } = await plugin.screenEvent({ name: "open" });
+  assert.equal(state.failed, null);
+  assert.match(JSON.stringify(await plugin.screen({ state, ...device })), /w780\/p\.jpg/);
+});
+
+test("la pantalla explica por que fallo", async () => {
+  fakeKino({ [BASE]: 503 });
+  const plugin = await load();
+  const { state } = await plugin.screenEvent({ name: "open" });
+  for (const caps of [["immersive"], []]) {
+    assert.match(JSON.stringify(await plugin.screen({ state, caps })), /fuera de servicio/);
+  }
+});
+
+test("una pelicula de un solo video es movie; las de varias partes siguen como serie", async () => {
+  fakeKino({ [directory("type%5B%5D=Pel%C3%ADcula")]: card(20, "peli", "Peli", "Película") + card(5358, "cosmos", "Cosmos", "Película") + card(30, "ova", "Ova", "Ova") });
+  const { items } = await (await load()).browse("peliculas");
+  assert.deepEqual(items.map((i) => [i.kind, i.ref]), [["movie", "pelicula/20/peli"], ["series", "5358/cosmos"], ["series", "30/ova"]]);
+});
+
+test("una pelicula sale igual en las dos filas de la portada", async () => {
+  fakeKino({ [BASE]: FRONT });
+  const [chapters, animes] = await (await load()).home();
+  assert.deepEqual([chapters.items[1].kind, chapters.items[1].ref], ["movie", animes.items[0].ref]);
+  assert.equal(chapters.items[0].kind, "series");
+});
+
+test("la ficha trae generos, año y otros titulos", async () => {
+  fakeKino({ [BASE + "/anime/12/ao-no-hako"]: animePage([2, 1]) });
+  const plugin = await load();
+  const { series, episodes } = await plugin.episodes("12/ao-no-hako");
+  assert.deepEqual([series.title, series.year, series.genres], ["Ao no Hako", "2026", ["Romance", "Deportes"]]);
+  assert.match(series.overview, /^Una historia\.\n\nTambién conocido como: Blue Box \/ アオのハコ$/);
+  assert.deepEqual(episodes.map((e) => e.number), [1, 2]);
+  assert.equal((await plugin.details("pelicula/12/ao-no-hako")).year, "2026");
+  assert.equal(await plugin.details("12/ao-no-hako"), null);
+});
+
+test("una pelicula guardada como serie en versiones anteriores sigue abriendo", async () => {
+  fakeKino({ [BASE + "/anime/20/peli"]: animePage([1]) });
+  const plugin = await load();
+  assert.equal((await plugin.episodes("20/peli")).episodes.length, 1);
+});
+
+test("los avisos de la ficha distinguen lo borrado de lo que no tiene capitulos", async () => {
+  fakeKino({ [BASE + "/anime/1/a"]: 404, [BASE + "/anime/2/b"]: animePage([]) });
+  const plugin = await load();
+  await assert.rejects(plugin.episodes("1/a"), (e) => e.code === "not_found" && /ya no está/.test(e.userMessage));
+  await assert.rejects(plugin.episodes("2/b"), (e) => /todavía no tiene capítulos/.test(e.userMessage));
+  await assert.rejects(plugin.resolve("pelicula/2/b"), (e) => /todavía no tiene video/.test(e.userMessage));
+});
+
+const player = (...embeds) => `<script>var videos = ${JSON.stringify(embeds.map((e, i) => ["op" + i, e]))};</script>`;
+const wrapper = (url) => `<script>location.href = '${url}'</script>`;
+const withVideo = (url) => ({
+  [BASE + "/anime/20/peli"]: animePage([1]), [BASE + "/episodio/51/ao-no-hako-1"]: player("https://w/1"), "https://w/1": wrapper(url),
+});
+
+test("una pelicula se reproduce con su unico capitulo y deja las copias listas", async () => {
+  const url = "https://habetar.com/e/x";
+  const capture = async () => ({ finalUrl: url, media: [{ url: "https://cdn.x/v.m3u8", headers: {} }] });
+  fakeKino({ ...withVideo(url), [url]: "ok" }, { capture });
+  const plugin = await load();
+  assert.equal((await plugin.resolve("pelicula/20/peli")).url, "https://cdn.x/v.m3u8");
+  assert.equal((await plugin.resolve("51/ao-no-hako-1")).url, "https://cdn.x/v.m3u8");
+  for (const copy of ["|", "||", "|L|"]) assert.equal((await plugin.resolve("51/ao-no-hako-1@20" + copy + url)).url, "https://cdn.x/v.m3u8");
+});
+
+test("cuando no hay video el aviso dice el motivo", async () => {
+  const habetar = "https://habetar.com/e/x";
+  const cases = [
+    [withVideo("https://otro.com/x"), /no puede reproducir/], [{ ...withVideo(habetar), "https://w/1": 500 }, /no respondieron/],
+    [{ ...withVideo(habetar), [habetar]: 404 }, /borrado/], [{ ...withVideo(habetar), [habetar]: "ok" }, /navegador oculto/],
+  ];
+  for (const [pages, phrase] of cases) {
+    fakeKino(pages);
+    await assert.rejects((await load()).resolve("51/ao-no-hako-1"), (e) => phrase.test(e.userMessage));
+  }
+});
+
+test("artQuery quita el idioma y la temporada", async () => {
+  fakeKino();
+  const { artQuery } = await load();
+  const cases = {
+    "Sailor Moon ( Latino )": "Sailor Moon", "Sailor Moon Crystal ( Latino)": "Sailor Moon Crystal", "One Piece (Latino)": "One Piece",
+    "Golden Boy Castellano": "Golden Boy", "Haikyuu!! Second Season Castellano": "Haikyuu!!", "Ranma  2024 3rd Season Latino": "Ranma  2024",
+    "Beastars Final Season Part 2 Latino": "Beastars", "YAT La Patrulla Espacial S2 Castellano": "YAT La Patrulla Espacial",
+    "Latino": "Latino", "Season 2": "Season 2", "Ponyo": "Ponyo",
+  };
+  for (const [title, name] of Object.entries(cases)) assert.equal(artQuery(title), name);
+});
+
+test("el buscador ordena por parecido y sigue si falla una de las consultas", async () => {
+  fakeKino({ [directory("q=ao%20no%20hako")]: card(1, "x", "Otro Ao no Hako") + card(2, "y", "Ao no Hako") });
+  const items = await (await load()).search({ q: "ao no hako", altTitles: ["Blue Box"] });
+  assert.deepEqual(items.map((i) => i.id), ["2", "1"]);
+});
+
+// ---------- idiomas ----------
+test("la tabla de idiomas no repite fichas y enlaza las que cambian de nombre", async () => {
+  fakeKino();
+  const { animes, nameOf } = await load();
+  const groups = new Set(animes.values());
+  assert.ok(groups.size > 350);
+  assert.equal([...groups].reduce((n, g) => n + g.versions.length, 0), animes.size);
+  for (const g of groups) assert.equal(new Set(g.versions.map((v) => v.code)).size, g.versions.length);
+  assert.deepEqual(animes.get(2546).versions.map((v) => v.slug), ["2037/naruto", "2546/naruto-latino"]);
+  assert.equal(animes.get(3209).versions[0].slug, "2098/sen-to-chihiro-no-kamikakushi");
+  const names = { "Sailor Moon ( Latino )": "Sailor Moon", "Inuyasha ( Semi-Latino )": "Inuyasha", "Black Jack (TV) - Latino": "Black Jack (TV)", "Naruto": "Naruto", "Latino": "Latino" };
+  for (const [title, name] of Object.entries(names)) assert.equal(nameOf(title), name);
+});
+
+const NARUTO = { [BASE + "/anime/2037/naruto"]: animePage([1, 2]), [BASE + "/anime/2546/naruto-latino"]: animePage([1]) };
+
+test("una serie en varios idiomas es una sola tarjeta en el buscador", async () => {
+  fakeKino({ [directory("q=naruto")]: card(2546, "naruto-latino", "Naruto latino") + card(2037, "naruto", "Naruto") });
+  const items = await (await load()).search({ q: "naruto" });
+  assert.deepEqual(items.map((i) => [i.id, i.ref, i.title, i.badges]), [["2037", "2037/naruto", "Naruto", ["Latino"]]]);
+  // Con otro idioma preferido, la misma tarjeta abre esa versión y lleva su id.
+  for (const [idioma, id] of [["latino", "2546"], ["castellano", "2546"], ["raro", "2037"]]) {
+    kino.config.get = () => idioma;
+    assert.equal((await (await load()).search({ q: "naruto" }))[0].id, id);
+  }
+});
+
+test("la ficha ofrece los idiomas y marca el que abre", async () => {
+  for (const [ref, id] of [["2037/naruto", "2037"], ["2546/naruto-latino", "2546"]]) {
+    fakeKino(NARUTO, { idioma: "latino" });
+    const { seasons, episodes } = await (await load()).episodes(ref);
+    assert.deepEqual(seasons.map((s) => [s.ref, s.title]), [["2037/naruto", "Japonés (sub.)"], ["2546/naruto-latino", "Español latino"]]);
+    assert.deepEqual(seasons.filter((s) => s.current).map((s) => s.id), [id]);
+    assert.equal(episodes[0].ref, "51/ao-no-hako-1@" + id);
+  }
+  fakeKino({ [BASE + "/anime/12/ao-no-hako"]: animePage([1]) });
+  assert.equal((await (await load()).episodes("12/ao-no-hako")).seasons, undefined);
+});
+
+test("al cambiar el idioma preferido la portada guardada se arma otra vez", async () => {
+  const pages = { [BASE]: `<section>Últimos Animes ${card(2037, "naruto", "Naruto")}</section>` };
+  const { storage } = fakeKino(pages);
+  assert.equal((await (await load()).home())[0].items[0].id, "2037");
+  fakeKino(pages, { storage, idioma: "latino" });
+  assert.equal((await (await load()).home())[0].items[0].ref, "2546/naruto-latino");
+});
+
+test("la pestaña en español abre el doblaje aunque se prefiera el japones", async () => {
+  fakeKino({ ...NARUTO, [directory("genero%5B%5D=Latino-Espa%C3%B1ol")]: card(2546, "naruto-latino", "Naruto latino") });
+  const plugin = await load();
+  const [item] = (await plugin.browse("espanol")).items;
+  assert.deepEqual([item.id, item.title], ["2546", "Naruto"]);
+  assert.equal((await plugin.episodes(item.ref)).seasons.find((s) => s.current).id, "2546");
+});
+
+test("los filtros de lista y genero se combinan y lo desconocido se rechaza", async () => {
+  const { requests } = fakeKino({ [directory("type%5B%5D=Pel%C3%ADcula&genero%5B%5D=Acci%C3%B3n", 2)]: card(20, "peli", "Peli", "Película") });
+  const plugin = await load();
+  assert.equal((await plugin.browse("peliculas:accion", "2")).items.length, 1);
+  assert.equal(requests.length, 1);
+  for (const ref of ["nada", "peliculas:nada", "genero-nada"]) await assert.rejects(plugin.browse(ref), (e) => e.code === "not_found");
+  for (const { ref } of await plugin.categories()) await assert.rejects(plugin.browse(ref), (e) => /conexión/.test(e.userMessage));
+});
+
+test("una pelicula ofrece los demas idiomas como copias, sin su calidad", async () => {
+  const embeds = { 2098: "https://habetar.com/e/jp", 3209: "https://habetar.com/e/es" };
+  const pages = {};
+  for (const [id, slug] of [[2098, "sen-to-chihiro-no-kamikakushi"], [3209, "el-viaje-de-chihiro-latino"]]) {
+    pages[`${BASE}/anime/${id}/${slug}`] = `<ul class="episodes-list"><a href="${BASE}/episodio/7${id}/x-1">x</a></ul>`;
+    pages[`${BASE}/episodio/7${id}/x-1`] = player("https://w/" + id);
+    pages["https://w/" + id] = wrapper(embeds[id]);
+    pages[embeds[id]] = "ok";
+  }
+  const capture = async (url) => ({ finalUrl: url, media: [{ url: "https://cdn.x/" + url.split("/").pop() + ".m3u8", headers: {} }] });
+  const JAPANESE = "pelicula/2098/sen-to-chihiro-no-kamikakushi";
+  const play = async (idioma, ref = JAPANESE) => {
+    fakeKino(pages, { capture, idioma });
+    const plugin = await load();
+    const stream = await plugin.resolve(ref);
+    return { url: stream.url, label: stream.label, copies: stream.alternatives.map((c) => c.label), again: stream.alternatives[0] && (await plugin.resolve(stream.alternatives[0].ref)).label };
+  };
+  assert.deepEqual(await play(), { url: "https://cdn.x/jp.m3u8", label: "Japonés · Habetar", copies: ["Latino · Habetar"], again: "Latino · Habetar" });
+  assert.equal((await play(undefined, "pelicula/3209/el-viaje-de-chihiro-latino")).url, "https://cdn.x/es.m3u8");
+  // Sin video en un idioma se reproduce el otro.
+  pages[embeds[2098]] = 404;
+  assert.equal((await play()).url, "https://cdn.x/es.m3u8");
+});
+
+// ---------- pantallas ----------
+const HERO = async () => ({ results: [{ media_type: "tv", genre_ids: [16], backdrop_path: "/b.jpg", poster_path: "/p.jpg", overview: "Sinopsis." }] });
+const LISTED = { [BASE]: FRONT, [directory("genero%5B%5D=Latino-Espa%C3%B1ol")]: card(2546, "naruto-latino", "Naruto latino"), [directory("status=En%20emisi%C3%B3n")]: card(10, "serie", "Serie") + card(99, "nueva", "Nueva") };
+const PHONE = { device: "phone", caps: ["immersive", "lifecycle"] };
+const TV = { device: "tv", caps: ["immersive", "focusDetails", "lifecycle"] };
+
+test("cada pestaña carga lo suyo y no muestra titulos que aun no tienen video", async () => {
+  // La ficha 99 existe pero está vacía; la de "serie" no responde y se da por buena.
+  const { requests } = fakeKino({ ...LISTED, ...NARUTO, [BASE + "/anime/99/nueva"]: animePage([]) }, { tmdb: HERO });
+  const plugin = await load();
+  for (const [tab, shown] of [["espanol", /2546\/naruto-latino/], ["emision", /"key":"portada-10"/]]) {
+    const { state } = await plugin.screenEvent({ name: "tab", arg: tab, state: {}, ...PHONE });
+    assert.deepEqual(state, { tab, failed: null });
+    const drawn = JSON.stringify(await plugin.screen({ state, ...PHONE }));
+    assert.match(drawn, shown);
+    assert.ok(!drawn.includes("99/nueva"));
+  }
+  assert.match((await plugin.screenEvent({ name: "tab", arg: "peliculas", state: {}, ...PHONE })).state.failed, /conexión/);
+  // Lista, comprobación y arte, una tras otra, caben en los 20 s de Kino.
+  const longest = (match) => Math.max(...requests.filter((r) => match.test(r.url)).map((r) => r.timeoutMs));
+  assert.ok(longest(/directorio/) + longest(/\/(anime|pelicula)\//) + 3000 < 18000);
+});
+
+test("en la TV el foco empieza en la primera tarjeta y cada una lleva su fondo", async () => {
+  fakeKino(LISTED, { tmdb: HERO });
+  const plugin = await load();
+  const { state, focus } = await plugin.screenEvent({ name: "open", state: {}, ...TV });
+  assert.equal(focus, "inicio-episodios-10");
+  const drawn = JSON.stringify(await plugin.screen({ state, ...TV }));
+  assert.ok(drawn.includes(`"key":"${focus}"`));
+  assert.match(drawn, /"focusData":\{"backdrop":"https:\/\/image\.tmdb\.org\/t\/p\/w1280\/b\.jpg"/);
+});
+
+test("TMDB no recibe mas consultas de las que Kino admite", async () => {
+  let asked = 0;
+  const many = Array.from({ length: 40 }, (_, i) => card(1000 + i, "a" + i, "Anime " + i)).join("");
+  fakeKino({ [BASE]: `<section>Últimos Animes ${many}</section>` , [directory("status=En%20emisi%C3%B3n")]: many.replaceAll("Anime ", "Otro ") }, { tmdb: async () => { asked++; return HERO(); } });
+  const plugin = await load();
+  await plugin.screenEvent({ name: "open", state: {}, ...PHONE });
+  await plugin.screenEvent({ name: "tab", arg: "emision", state: {}, ...PHONE });
+  assert.ok(asked > 0 && asked < 20, String(asked));
+});
+
+test("las secciones del Inicio y el widget salen de la portada", async () => {
+  const { requests } = fakeKino(LISTED, { tmdb: HERO });
+  const plugin = await load();
+  for (const id of ["episodios", "espanol", "emision", "portada"]) assert.ok((await plugin.homeSection({ id, tab: "anime" }))?.root, id);
+  assert.equal(await plugin.homeSection({ id: "peliculas", tab: "anime" }), null);
+  assert.ok(Math.max(...requests.map((r) => r.timeoutMs)) + 2000 < 8000);
+  const { title, items } = await plugin.widget();
+  assert.deepEqual([title, items[0].subtitle, items[0].backdrop], ["Últimos episodios", "Episodio 7", "https://image.tmdb.org/t/p/w1280/b.jpg"]);
+});
+
+// ---------- seguir viendo ----------
+const CHAPTER = "https://habetar.com/e/x";
+const PLAYED = {
+  ...NARUTO, [BASE + "/episodio/51/ao-no-hako-1"]: `<h1 class="anime-title text-center">Naruto - Episodio 1</h1><a href="${BASE}/anime/2037/naruto">x</a>` + player("https://w/1"),
+  "https://w/1": wrapper(CHAPTER), [CHAPTER]: "ok",
+};
+const captureX = async () => ({ finalUrl: CHAPTER, media: [{ url: "https://cdn.x/v.m3u8", headers: {} }] });
+async function shelf(plugin) {
+  const { state } = await plugin.screenEvent({ name: "open", state: {}, ...PHONE });
+  const drawn = JSON.stringify(await plugin.screen({ state, ...PHONE }));
+  return drawn.includes("Seguir viendo") ? drawn : "";
+}
+
+test("seguir viendo muestra lo que se vio, no lo que solo se descargo o comprobo", async () => {
+  const progress = new Map();
+  const pages = { ...PLAYED, [BASE]: FRONT };
+  fakeKino(pages, { capture: captureX, progress });
+  let plugin = await load();
+  await plugin.resolve("51/ao-no-hako-1@2037");
+  assert.equal(progress.get("2037").resume.wait, true);
+  assert.equal(await shelf(plugin), "");
+  // El historial de Kino confirma que se vio y dice por dónde va.
+  fakeKino(pages, { progress, watched: [{ kind: "series", title: "Naruto", episode: 1, progress: 0.5, watchedAtMs: 0 }] });
+  assert.match(await shelf(await load()), /"text":"Ep. 1"/);
+  // También lo confirma el reproductor, con el ref tal como lo manda Kino en el celular.
+  fakeKino(pages, { progress });
+  plugin = await load();
+  const ref = "plg1:tyanime:" + Buffer.from(JSON.stringify({ r: "51/ao-no-hako-1@2037" })).toString("base64url");
+  await plugin.playerEvent({ type: "paused" }, { ref, kind: "episode", title: "Naruto", positionMs: 6e5, durationMs: 12e5 });
+  assert.match(await shelf(plugin), /"Ep\. 1 · 10 min"/);
+  // Al terminar pasa al siguiente, y con el último sale de la fila.
+  await plugin.playerEvent({ type: "ended" }, { ref: "51/ao-no-hako-1@2037", kind: "episode" });
+  assert.match(await shelf(plugin), /Sigue: ep\. 2/);
+  await plugin.playerEvent({ type: "ended" }, { ref: "52/ao-no-hako-2@2037", kind: "episode" });
+  assert.equal(await shelf(plugin), "");
+});
+
+test("un fallo al anotar no impide reproducir", async () => {
+  fakeKino(PLAYED, { capture: captureX, progress: new Map() });
+  kino.progress.get = async () => { throw kinoError("not_allowed", "no"); };
+  assert.equal((await (await load()).resolve("51/ao-no-hako-1@2037")).url, "https://cdn.x/v.m3u8");
+});
+
+// ---------- avisos ----------
+const newest = (n) => ({ [BASE]: `<section>Últimos Episodios ${chapterCard(10, "serie", "Serie", n)}${chapterCard(20, "peli", "Peli", 1)}</section>` });
+const place = (episode, extra) => new Map([["10", { id: "10", title: "Serie", done: true, fraction: 1, resume: { ref: "10/serie", episode, ...extra } }]]);
+
+test("avisa una sola vez de cada episodio nuevo de lo que se ve o se guarda", async () => {
+  const posted = [];
+  const storage = new Map();
+  const run = async (n, options) => {
+    fakeKino(newest(n), { storage, posted, device: "tv", ...options });
+    await (await load()).job({ id: "capitulos" });
+    return posted.length;
+  };
+  assert.equal(await run(7, { progress: place(6) }), 1);
+  assert.match(posted[0].text, /episodio 7/);
+  assert.equal(await run(7, { progress: place(6) }), 1);
+  assert.equal(await run(8, { progress: place(8) }), 1);
+  assert.equal(await run(9, { progress: new Map(), saved: [{ title: "SERIE" }] }), 2);
+  assert.equal(await run(10, { progress: new Map() }), 2);
+  const { dialog } = await (await load()).screenEvent({ name: "open", state: {}, route: posted[0].go.screen, ...PHONE });
+  assert.equal((await (await load()).screenEvent({ name: "serie", arg: dialog.buttons[0].arg })).go.title.ref, "10/serie");
+});
+
+test("quien va atrasado no recibe avisos viejos, y en el celular avisa Kino", async () => {
+  const posted = [];
+  for (const [progress, device] of [[place(3), "tv"], [place(6), "phone"]]) {
+    fakeKino(newest(7), { posted, progress, device });
+    await (await load()).job({ id: "capitulos" });
+  }
+  fakeKino({}, { posted, progress: place(6), device: "tv" });
+  await (await load()).job({ id: "capitulos" });
+  assert.equal(posted.length, 0);
+});
+
+test("si TMDB no responde la pantalla abre igual, sin pasarse de su espera", async () => {
+  fakeKino({ [BASE]: FRONT }, { tmdb: () => new Promise(() => {}) });
+  const started = Date.now();
+  const { state } = await (await load()).screenEvent({ name: "open", state: {}, ...PHONE });
+  assert.equal(state.failed, null);
+  assert.ok(Date.now() - started < 4000);
+});
+
+// ---------- doblaje al inglés ----------
+const EN = "https://anikoto.cz";
+const enCard = (tip, jp, en, { dub = true, type = "TV" } = {}) => `<div class="ani poster tip" data-tip="${tip}"><a href="#">
+  ${dub ? '<span class="ep-status dub"><span> 2</span></span>' : ""}<div class="right">${type}</div></a><a class="name d-title" data-jp="${jp}">${en}</a></div>`;
+const enSearch = (words) => `${EN}/filter?keyword=${encodeURIComponent(words)}`;
+const enLink = (n, dub, ids) => `<a href="#" data-id="1" data-num="${n}" data-dub="${dub}" data-ids="${ids}">`;
+const EMBED = "https://megaplay.buzz/stream/s-2/9/dub";
+const ENGLISH = {
+  [enSearch("naruto")]: enCard(8, "Naruto: Shippuuden", "Naruto Shippuden") + enCard(7, "Naruto", "Naruto"),
+  [`${EN}/ajax/episode/list/7`]: JSON.stringify({ result: enLink(2, 0, "x2") + enLink(1, 1, "x=1") }),
+  [`${EN}/ajax/server/list?servers=x%3D1`]: JSON.stringify({ result: '<div data-type="sub"><li data-link-id="malo"></li></div><div data-type="dub"><li data-link-id="a"></li></div>' }),
+  [`${EN}/ajax/server?get=a`]: JSON.stringify({ result: { url: EMBED, skip_data: { intro: [31, 111], outro: [1376, 1447] } } }),
+  [EMBED]: '<div data-id="55">',
+  "https://megaplay.buzz/stream/getSources?id=55": JSON.stringify({ tracks: [{ file: "https://s.test/en.vtt", label: "English", kind: "captions" },
+    { file: "https://s.test/es.vtt", label: "Spanish (Latin America)", kind: "captions" }, { file: "https://s.test/t.vtt", kind: "thumbnails" }] }),
+};
+const playEnglish = async () => ({ media: [{ url: "https://v.test/lista", mime: "application/vnd.apple.mpegurl", headers: { Referer: "r" } }], finalUrl: EMBED, subtitles: [] });
+
+test("la ficha ofrece el ingles, con los mismos datos y solo los capitulos doblados", async () => {
+  fakeKino({ ...NARUTO, ...ENGLISH });
+  const plugin = await load();
+  const { seasons } = await plugin.episodes("2546/naruto-latino");
+  const english = seasons.at(-1);
+  assert.deepEqual([english.id, english.ref, english.title], ["2037-en", "en:7:2037/naruto", "Inglés"]);
+  const opened = await plugin.episodes(english.ref);
+  assert.deepEqual(opened.episodes.map((e) => e.ref), ["en:7:2037/naruto:1"]);
+  assert.deepEqual(opened.seasons.filter((s) => s.current).map((s) => s.id), ["2037-en"]);
+  assert.deepEqual(opened.seasons.map((s) => s.ref), seasons.map((s) => s.ref));
+});
+
+test("sin doblaje, con nombres repetidos o con el sitio caido no se ofrece ingles", async () => {
+  const same = enCard(1, "Naruto", "Naruto") + enCard(2, "Naruto", "Naruto");
+  for (const answer of [enCard(7, "Naruto", "Naruto", { dub: false }), same, enCard(8, "Naruto Shippuuden", "x"), "", 503, undefined]) {
+    fakeKino({ ...NARUTO, [enSearch("naruto")]: answer });
+    assert.equal((await (await load()).episodes("2037/naruto")).seasons.length, 2);
+  }
+  // Una película con el mismo nombre no estorba a la serie.
+  fakeKino({ ...NARUTO, [enSearch("naruto")]: enCard(1, "Naruto", "Naruto", { type: "MOVIE" }) + enCard(7, "Naruto", "Naruto") });
+  assert.equal((await (await load()).episodes("2037/naruto")).seasons.at(-1).ref, "en:7:2037/naruto");
+});
+
+test("el ingles se reproduce con subtitulos en español primero y se anota aparte", async () => {
+  const progress = new Map();
+  fakeKino({ ...NARUTO, ...ENGLISH }, { capture: playEnglish, progress });
+  const plugin = await load();
+  await plugin.episodes("2037/naruto");
+  const stream = await plugin.resolve("en:7:2037/naruto:1");
+  assert.equal(stream.url, "https://v.test/lista");
+  assert.equal(stream.label, "Inglés · MegaPlay");
+  assert.deepEqual(stream.subtitles.map((s) => s.lang), ["es", "en"]);
+  assert.deepEqual(stream.skip, { openingStartMs: 31000, openingEndMs: 111000, endingStartMs: 1376000 });
+  const kept = progress.get("2037-en");
+  assert.deepEqual([kept.title, kept.resume.ref, kept.resume.episode], ["Naruto", "en:7:2037/naruto", 1]);
+  await plugin.playerEvent({ type: "paused" }, { kind: "episode", ref: "en:7:2037/naruto:1", positionMs: 60000, durationMs: 1200000 });
+  assert.equal(progress.get("2037-en").fraction, 0.05);
+});
+
+test("si el ingles falla lo dice con una frase clara", async () => {
+  fakeKino({ ...NARUTO, ...ENGLISH });
+  await assert.rejects((await load()).resolve("en:7:2037/naruto:1"), (e) => /navegador oculto/.test(e.userMessage));
+  fakeKino({ ...NARUTO });
+  await assert.rejects((await load()).episodes("en:7:2037/naruto"), (e) => /versión en inglés/.test(e.userMessage));
+});
+
+test("el logotipo cabe en la proporcion que admite Kino", () => {
+  const [, w, h] = /LOGO_IMAGE = \{[\s\S]*?aspect: "([\d.]+):([\d.]+)"/.exec(SOURCE);
+  assert.ok(w / h >= 0.2 && w / h <= 5);
+});
