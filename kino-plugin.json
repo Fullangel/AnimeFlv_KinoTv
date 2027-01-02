@@ -1,7 +1,7 @@
 {
-  "id": "tyanime",
+  "id": "nakama",
   "name": "Nakama",
-  "version": "2.3.4",
+  "version": "2.3.6",
   "apiVersion": 37,
   "entry": "plugin.js",
   "description": "Tu anime, en el idioma que elijas: japonés con subtítulos, español latino, castellano o inglés, según el título. Todas las temporadas en una sola ficha, servidores que se eligen solos por calidad, top 10 por género y recomendaciones según lo que ves. Sin cuenta. Plugin no oficial.",
@@ -221,6 +221,6 @@
   },
   "signature": {
     "authorKey": "b02f1b9abe04f2d9fd8e75a97044cf25e399cb5bb2c5ec4e875c6666e307a5a6",
-    "value": "4f8d16d40358cf926b60fc74463af564ba344070b294ed0c4bac3434ac956199852aab2a6c40ba502a1f515253d15b3cac2532810b1108c193d7f907c458660b"
+    "value": "b681a376d28b57f1a3539c9eaa9e6dd1ef38e9040160342d50e17fd7306b35cf59be9a4300467a55117ca2e175392ccfd102143ec3e07d5a35a8e717347f7300"
   }
 }

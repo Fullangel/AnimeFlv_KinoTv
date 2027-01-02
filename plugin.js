@@ -1128,10 +1128,12 @@ const DUB_SITE = "https://www.anime-jl.net";
 const GRATIS_SITE = "https://animegratis.net";
 const GRATIS_GROUP = { J: "ja", L: "lat", C: "cast" };
 const MORE_WAIT = 3500;
+// Cuando anime-jl es el único que tiene el doblaje no hay nada más que poner: se le espera.
+const ONLY_WAIT = 15000;
 const SEASON = /-(?:(\d)(?:st|nd|rd|th)-season|season-(\d)|s(\d)|(\d))$/;
 
-async function moreText(url) {
-  const r = await request(url, { timeoutMs: MORE_WAIT });
+async function moreText(url, wait = MORE_WAIT) {
+  const r = await request(url, { timeoutMs: wait });
   if (!r.ok) throw kino.error(r.status === 404 ? "not_found" : "unavailable", hostOf(url) + " respondio " + r.status);
   return r.text();
 }
@@ -1141,10 +1143,10 @@ const dubKey = (title, movie) => keyOf(title.replace(/espa[nñ]ol(?=\s+latino)/i
   .replace(/temporada\s+(\d+)/i, "season $1").replace(/\bparte\s+(\d+)/i, "part $1"), movie);
 
 // Fichas del anime en anime-jl.net, una por idioma: [["L", "https://..."]]. Ante dos con el mismo nombre no vale ninguna.
-function dubSheets(sheet, movie) {
+function dubSheets(sheet, movie, wait) {
   const slug = plainSlug(sheet);
   return remember(`fichas ${movie} ${slug}`, async () => {
-    const html = await moreText(`${DUB_SITE}/animes?q=${encodeURIComponent(slug.replace(movie ? /-movie\b.*$/ : SEASON, "").replace(/-/g, " ").slice(0, 60))}`);
+    const html = await moreText(`${DUB_SITE}/animes?q=${encodeURIComponent(slug.replace(movie ? /-movie\b.*$/ : SEASON, "").replace(/-/g, " ").slice(0, 60))}`, wait);
     const wanted = dubKey(slug.replace(/-/g, " "), movie);
     const found = [];
     for (const block of html.split(/<article class=["']Anime/).slice(1)) {
@@ -1162,9 +1164,9 @@ const missingCodes = ({ id, slug }, dubs) => {
   return [...ORDERS[preferred()]].filter((code) => !own.includes(code) && dubs.some(([c]) => c === code));
 };
 
-async function dubPage(sheet, code, movie, path) {
-  const [, url] = (await dubSheets(sheet, movie)).find(([c]) => c === code) || [];
-  return url ? moreText(url + path) : "";
+async function dubPage(sheet, code, movie, path, wait) {
+  const [, url] = (await dubSheets(sheet, movie, wait)).find(([c]) => c === code) || [];
+  return url ? moreText(url + path, wait) : "";
 }
 
 async function dubChapters(sheet, code) {
@@ -1174,8 +1176,8 @@ async function dubChapters(sheet, code) {
   return numbers;
 }
 
-async function dubUrls(sheet, code, number) {
-  const html = await dubPage(sheet, code, !number, "/episodio-" + (number || 1));
+async function dubUrls(sheet, code, number, wait) {
+  const html = await dubPage(sheet, code, !number, "/episodio-" + (number || 1), wait);
   return [...html.matchAll(/video\[\d+\]\s*=\s*'<iframe[^>]*\ssrc="([^"]+)"/g)].map((m) => decodeEntities(m[1]));
 }
 
@@ -1199,13 +1201,14 @@ async function gratisUrls(sheet, code, number) {
   return (groups[GRATIS_GROUP[code]] || []).flatMap((server) => server.players || []).map((p) => p.url);
 }
 
-// Servidores que el plugin sabe abrir para ese idioma; sin número es una película.
-async function moreEntries(sheet, code, number) {
+// Servidores que el plugin sabe abrir para ese idioma; sin número es una película. `silent` recibe los sitios que no respondieron.
+async function moreEntries(sheet, code, number, wait, silent = []) {
   if (!GRATIS_GROUP[code]) return [];
   const found = await Promise.all([dubUrls, gratisUrls].map(async (read) => {
-    try { return await read(sheet, code, number); }
+    try { return await read(sheet, code, number, wait); }
     catch (e) {
       log(read === dubUrls ? "anime-jl:" : "animegratis:", sheet.slug, e.code || "", e.message);
+      if (e.code !== "not_found") silent.push(e);
       return [];
     }
   }));
@@ -1237,8 +1240,9 @@ function joined(own, more) {
 async function openDub(asked) {
   const [, code, slug] = DUB_REF.exec(asked);
   const sheet = { slug, id: Number(slug.split("/")[0]) };
-  const entries = joined([], await moreEntries(sheet, code, Number(asked.slice(asked.lastIndexOf(":") + 1))));
-  if (!entries.length) throw failure("unsupported", "ningún servidor admitido en " + asked);
+  const silent = [];
+  const entries = joined([], await moreEntries(sheet, code, Number(asked.slice(asked.lastIndexOf(":") + 1)), ONLY_WAIT, silent));
+  if (!entries.length) throw failure(silent.length ? "servers" : "unsupported", "ningún servidor admitido en " + asked);
   const errors = [];
   const stream = await playSet(asked, { code, entries }, [], errors, newTries());
   if (!stream) throw failure(videoNotice(errors), "ningún servidor dio video");
@@ -2438,7 +2442,7 @@ const canKeepPlace = () => typeof kino.progress === "object" && kino.progress !=
 const FINISHED = 0.93;
 const DAY = 24 * 60 * 60 * 1000;
 
-// En el celular `playerEvent` no recibe nuestro ref sino el de Kino: "plg1:tyanime:<JSON en base64>", con el nuestro en `r`.
+// En el celular `playerEvent` no recibe nuestro ref sino el de Kino: "plg1:nakama:<JSON en base64>", con el nuestro en `r`.
 function ownRef(ref) {
   if (!ref.startsWith("plg1:")) return ref;
   try { return JSON.parse(atob(base64Of(ref.slice(ref.lastIndexOf(":") + 1)))).r || null; } catch { return null; }

@@ -16,7 +16,7 @@
 
 <p align="center">
   <img src="previews/1.jpg" alt="Portada de Nakama" width="49%">
-  <img src="previews/4.jpg" alt="Anime doblado al español en Nakama" width="49%">
+  <img src="previews/2.jpg" alt="Menú para elegir el idioma de un anime" width="49%">
 </p>
 
 Nakama reúne cada anime en una sola ficha, con sus temporadas en orden y los idiomas en que está disponible: japonés con subtítulos, español latino, español castellano o inglés. Al reproducir, elige el servidor con mejor imagen que tu conexión pueda sostener y, si falla, pasa al siguiente.
@@ -64,7 +64,7 @@ Necesitas Kino 0.9.96 o superior.
 
 Kino busca las versiones nuevas por su cuenta. Si una pide permisos adicionales, te preguntará antes de instalarla.
 
-**Si ya tenías una versión anterior, desinstálala primero.** El repositorio cambió de dirección y Kino no instala dos plugins con el mismo identificador.
+**Si ya tenías una versión anterior, desinstálala.** El plugin cambió de dirección y de identificador, y Kino lo trata como uno distinto.
 
 ## Ajustes
 

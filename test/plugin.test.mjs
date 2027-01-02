@@ -461,7 +461,7 @@ test("seguir viendo muestra lo que se vio, no lo que solo se descargo o comprobo
   // También lo confirma el reproductor, con el ref tal como lo manda Kino en el celular.
   fakeKino(pages, { progress });
   plugin = await load();
-  const ref = "plg1:tyanime:" + Buffer.from(JSON.stringify({ r: "51/ao-no-hako-1@2037" })).toString("base64url");
+  const ref = "plg1:nakama:" + Buffer.from(JSON.stringify({ r: "51/ao-no-hako-1@2037" })).toString("base64url");
   await plugin.playerEvent({ type: "paused" }, { ref, kind: "episode", title: "Naruto", positionMs: 6e5, durationMs: 12e5 });
   assert.match(await shelf(plugin), /"Ep\. 1 · 10 min"/);
   // Al terminar pasa al siguiente, y con el último sale de la fila.
@@ -637,7 +637,7 @@ test("una pelicula que suena en la copia inglesa lo avisa y sale en seguir viend
   assert.equal(yes.go.title.ref, ref);
   assert.doesNotMatch(JSON.stringify(await plugin.homeSection({ id: "peliculas", tab: "foryou" })), /"event"/);
   assert.equal((await plugin.resolve(ref)).label, "Inglés · MegaPlay");
-  const sent = "plg1:tyanime:" + Buffer.from(JSON.stringify({ r: ref })).toString("base64url");
+  const sent = "plg1:nakama:" + Buffer.from(JSON.stringify({ r: ref })).toString("base64url");
   await plugin.playerEvent({ type: "paused" }, { ref: sent, kind: "movie", positionMs: 6e5, durationMs: 36e5 });
   assert.match(await shelf(plugin), /"Inglés · Quedan 50 min"/);
 });
@@ -913,6 +913,24 @@ test("un idioma que solo tiene anime-jl.net se ofrece en la ficha, se reproduce 
   assert.match(progress.get("99001-L").label, /ep\. 2/);
 });
 
+test("si solo anime-jl.net tiene el doblaje se le espera mas, y si no responde se pide volver a intentarlo", async () => {
+  const waits = [];
+  const slow = (limit) => {
+    fakeKino({ [`${JL}/animes?q=nuevo`]: jlCard(7, "Nuevo Latino"), [JL + "/anime/7/x-7/episodio-1"]: jlVideo(UPN), [upnAsk("abc")]: "{}" }, { capture: captureAny });
+    kino.fetch = ((fetch) => async (url, options) => {
+      if (!url.startsWith(JL)) return fetch(url, options);
+      waits.push(options.timeoutMs);
+      if (options.timeoutMs < limit) throw kinoError("timeout", "lento");
+      return fetch(url, options);
+    })(kino.fetch);
+  };
+  slow(10000);
+  assert.equal((await (await load()).resolve("jl:L:99001/nuevo:1")).label, "Latino · UPNShare");
+  assert.ok(waits.every((ms) => ms >= 10000));
+  slow(Infinity);
+  await assert.rejects((await load()).resolve("jl:L:99001/nuevo:1"), (e) => /Vuelve a intentarlo/.test(e.userMessage));
+});
+
 test("los otros sitios caidos no impiden reproducir lo de tyanime", async () => {
   fakeKino({ ...NARUTO, ...PLAYED }, { capture: captureX });
   assert.ok((await (await load()).resolve("51/ao-no-hako-1@2037")).url);
@@ -998,7 +1016,7 @@ test("el boton de idioma del reproductor abre la ficha de cada idioma", async ()
   const plugin = await load();
   const features = ["loading", "screen"];
   const tiles = async (ref) => (await plugin.panel({ kind: "episode", ref, title: "Naruto", features })).root.children.map((t) => [t.title, t.onTap?.go.title.ref]);
-  for (const ref of [EPISODE, "plg1:tyanime:" + btoa(JSON.stringify({ r: EPISODE }))]) {
+  for (const ref of [EPISODE, "plg1:nakama:" + btoa(JSON.stringify({ r: EPISODE }))]) {
     assert.deepEqual(await tiles(ref), [["Japonés (sub.)", undefined], ["Español latino", "2546/naruto-latino"], ["Inglés", "en:7:2037/naruto"]]);
   }
   assert.deepEqual((await tiles("en:7:2037/naruto:1")).map(([, ref]) => Boolean(ref)), [true, true, false]);
