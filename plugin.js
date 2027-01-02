@@ -571,6 +571,63 @@ function rankOf(title, wanted) {
   return wanted.split(" ").every((word) => (" " + title).includes(" " + word)) ? 2 : -1;
 }
 
+// "one piece capítulo 1", "naruto latino" -> lo que de verdad es el nombre.
+const SEARCH_EXTRA = /\s+(?:(?:cap[ií]tulo|episodio|temporada|cap|ep)\.?\s*\d+|\d{1,4}|(?:en )?(?:espa[ñn]ol|latino|castellano|japon[eé]s)|sub|online)\s*$/i;
+
+function searchName(text) {
+  let name = text;
+  for (let cut; (cut = name.replace(SEARCH_EXTRA, "").trim()) && cut !== name;) name = cut;
+  return name;
+}
+
+// El sitio conoce el título original y el inglés, pero casi nunca el español: «Ataque a los titanes» no le
+// dice nada. TMDB sí lo conoce y da el original, que el sitio guarda entre los alternativos.
+const ASIAN = ["ja", "zh", "ko"];
+async function originalTitles(text) {
+  if (typeof kino.tmdb !== "function") return [];
+  try {
+    const answer = await kino.tmdb("/search/multi", { query: text, language: "es-MX" });
+    const names = (answer?.results || [])
+      .filter((r) => (r.media_type === "tv" || r.media_type === "movie") && r.genre_ids?.includes(16) && ASIAN.includes(r.original_language))
+      .map((r) => r.original_name || r.original_title).filter(Boolean);
+    return [...new Set(names)].slice(0, 2);
+  } catch (e) {
+    log("título original:", e.code || "", e.message);
+    return [];
+  }
+}
+
+async function searchAgain(text) {
+  const name = searchName(text);
+  const look = async (names) => (await Promise.allSettled(names.map((n) => directory("q=" + encodeURIComponent(n), 1))))
+    .flatMap((p) => p.status === "fulfilled" ? p.value.items : []);
+  const found = name === text ? [] : await look([name]);
+  return uniqueItems(found.length || name.length < 3 ? found : await look(await originalTitles(name)));
+}
+
+// Lo que sigue al nombre cuando es otra temporada de la misma serie: "2nd season", "s3 part 2", "yuukaku hen".
+const SEASON_TAIL = /(?: (?:(?:the )?final season|\d{1,2}(?:st|nd|rd|th)? season|(?:season|temporada|part|cour|s) ?\d{1,2}|\d{1,2}|i{2,3}|iv))+$/;
+const ARC_TAIL = /^ (?:\S+ ){1,5}(?:hen|arc)(?: tv)?$/;
+
+// Desde la ficha de un título de su catálogo, Kino descarta lo que no se llame igual: busca «Frieren: Más allá del
+// final del viaje» y el sitio dice «Sousou no Frieren». Con el número de TMDB que él mismo manda, lo reconoce. Solo lo
+// llevan la serie y sus temporadas; una película, si es la única o se llama igual.
+function withTmdb(items, { tmdbId, type }, wanted) {
+  if (!tmdbId) return items;
+  const same = items.filter((i) => type !== "movie" && type !== "series" || i.kind === type);
+  const titles = same.map((i) => plainText(i.title));
+  const exact = titles.find((t) => wanted.includes(t));
+  let isIt;
+  if (type === "movie") isIt = (t) => exact ? t === exact : same.length === 1;
+  else {
+    const votes = new Map();
+    for (const t of titles) votes.set(t.replace(SEASON_TAIL, ""), (votes.get(t.replace(SEASON_TAIL, "")) || 0) + 1);
+    const base = exact ? exact.replace(SEASON_TAIL, "") : [...votes].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0]?.[0];
+    isIt = (t) => t.replace(SEASON_TAIL, "") === base || (t.startsWith(base + " ") && ARC_TAIL.test(t.slice(base.length)));
+  }
+  return items.map((i) => same.includes(i) && isIt(plainText(i.title)) ? { ...i, ids: { tmdb: tmdbId } } : i);
+}
+
 // El buscador del sitio también mira los títulos alternativos, pero no ordena por parecido.
 export const search = guarded("search", async (query) => {
   const asked = new Map();
@@ -591,7 +648,10 @@ export const search = guarded("search", async (query) => {
       if (!hits.has(item.id) || hits.get(item.id).rank > rank) hits.set(item.id, { item, rank });
     }
   }
-  return [...hits.values()].sort((a, b) => a.rank - b.rank).map((h) => h.item);
+  const direct = [...hits.values()].sort((a, b) => a.rank - b.rank).map((h) => h.item);
+  const items = direct.length ? direct : await searchAgain(asked.get(wanted[0]));
+  log(`búsqueda «${shorten(asked.get(wanted[0]), 60)}»: ${items.length} resultados${direct.length || !items.length ? "" : " por otro nombre"}`);
+  return withTmdb(items, query, wanted);
 });
 
 function heroOf(item) {

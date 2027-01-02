@@ -234,6 +234,52 @@ test("el buscador ordena por parecido y sigue si falla una de las consultas", as
   assert.deepEqual(items.map((i) => i.id), ["2", "1"]);
 });
 
+test("el buscador prueba con el nombre original cuando el sitio no conoce el escrito", async () => {
+  const asked = [];
+  const tmdb = async (path, { query }) => {
+    asked.push(query);
+    return { results: [
+      { media_type: "movie", genre_ids: [28], original_language: "ja", original_title: "Actores" },
+      { media_type: "tv", genre_ids: [16], original_language: "en", original_name: "Cartoon" },
+      { media_type: "tv", genre_ids: [16], original_language: "ja", original_name: "進撃の巨人" },
+    ] };
+  };
+  const titan = card(5, "shingeki", "Shingeki no Kyojin");
+  const { requests } = fakeKino({
+    [directory("q=ataque%20a%20los%20titanes")]: "", [directory("q=" + encodeURIComponent("進撃の巨人"))]: titan,
+    [directory("q=serie%20latino%20cap%C3%ADtulo%203")]: "", [directory("q=serie")]: card(6, "serie", "Serie"),
+    [directory("q=86")]: card(7, "86", "86"),
+  }, { tmdb });
+  const plugin = await load();
+  assert.deepEqual((await plugin.search({ q: "ataque a los titanes" })).map((i) => i.id), ["5"]);
+  assert.equal(requests.length, 2);
+  assert.deepEqual((await plugin.search({ q: "serie latino capítulo 3" })).map((i) => i.id), ["6"]);
+  assert.deepEqual((await plugin.search({ q: "86" })).map((i) => i.id), ["7"]);
+  assert.deepEqual(asked, ["ataque a los titanes"]);
+  // Sin TMDB, o si falla, la búsqueda queda vacía pero no da error.
+  kino.tmdb = async () => { throw kinoError("network", "caido"); };
+  assert.deepEqual(await plugin.search({ q: "ataque a los titanes" }), []);
+});
+
+test("desde la ficha de Kino, la serie y sus temporadas llevan el número de TMDB para que no las descarte", async () => {
+  const series = (...titles) => titles.map((t, i) => card(i + 1, "s" + i, t)).join("");
+  const marked = async (html, query) => {
+    fakeKino({ [directory("q=ficha")]: html });
+    return (await (await load()).search({ q: "ficha", ...query })).filter((i) => i.ids?.tmdb === 77).map((i) => i.title).sort();
+  };
+  const query = { type: "series", tmdbId: 77 };
+  assert.deepEqual(await marked(series("Sousou no Frieren 2nd Season", "Sousou no Frieren"), query), ["Sousou no Frieren", "Sousou no Frieren 2nd Season"]);
+  assert.deepEqual(await marked(series("Boku no Hero ONA", "Vigilante Boku no Hero", "Boku no Hero 4th Season", "Boku no Hero Final Season"), query),
+    ["Boku no Hero 4th Season", "Boku no Hero Final Season"]);
+  assert.deepEqual(await marked(series("Kimetsu no Yaiba Yuukaku-hen", "Kimetsu no Yaiba", "Kimetsu no Yaiba: Kyoudai no Kizuna"), query),
+    ["Kimetsu no Yaiba", "Kimetsu no Yaiba Yuukaku-hen"]);
+  // Lo que se llama como lo pedido manda sobre lo más repetido.
+  assert.deepEqual(await marked(series("Otra", "Otra 2", "Ficha"), query), ["Ficha"]);
+  // Una serie no responde por una película, y sin número de Kino no se pone ninguno.
+  assert.deepEqual(await marked(series("Sousou no Frieren"), { type: "movie", tmdbId: 77 }), []);
+  assert.deepEqual(await marked(series("Sousou no Frieren"), {}), []);
+});
+
 // ---------- idiomas ----------
 test("la tabla de idiomas no repite fichas y enlaza las que cambian de nombre", async () => {
   fakeKino();
