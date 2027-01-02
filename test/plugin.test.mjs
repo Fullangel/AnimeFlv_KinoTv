@@ -965,6 +965,49 @@ const inJapanese = (...urls) => ({ ...NARUTO, [BASE + "/episodio/51/ao-no-hako-1
   [MP4UP]: '<video src="https://v.mp4upload.com/a.mp4">', [YOURUP]: "file: 'https://v.yourupload.com/b.mp4'" });
 const EPISODE = "51/ao-no-hako-1@2037";
 
+test("con muchas consultas hechas se gasta lo justo, y lo ya leido sigue abriendo cuando se agotan", async () => {
+  const size = 450e6;
+  const own = { [BASE + "/episodio/51/ao-no-hako-1"]: player("https://w/1"), "https://w/1": wrapper(MP4UP) };
+  const site = { ...inJapanese(YOURUP, BYSE + "1", BYSE + "2"), ...own };
+  const good = { height: 1080, seconds: 1400, size };
+  const spend = async (plugin, n) => { for (let i = 0; i < n; i++) await plugin.search({ q: "nada " + i }).catch(() => {}); };
+  const spentOn = async (before) => {
+    const { requests } = fakeKino(site, { capture: captureAny });
+    serveVideos({ "https://v.mp4upload.com/a.mp4": { ...good }, "https://v.yourupload.com/b.mp4": { ...good } });
+    const inner = kino.fetch;
+    let count = 0;
+    kino.fetch = (...args) => { count++; return inner(...args); };
+    const plugin = await load();
+    await spend(plugin, before);
+    count = 0;
+    requests.length = 0;
+    const stream = await plugin.resolve(EPISODE);
+    return { count, label: stream.label, others: requests.filter((r) => /anime-jl|animegratis/.test(r.url)).length };
+  };
+  const [full, short, proven] = [await spentOn(0), await spentOn(30), await spentOn(61)];
+  assert.equal(short.label, full.label);
+  assert.equal(short.others, 0);
+  assert.ok(short.count < full.count, `${short.count} de ${full.count}`);
+  // Pasar de 60 sin rechazo prueba que Kino no las suma: se vuelve a buscar en todos los sitios.
+  assert.equal(proven.count, full.count);
+
+  // Si los servidores del sitio fallan, se buscan los de los otros aunque se esté ahorrando.
+  const { requests } = fakeKino({ ...inJapanese(YOURUP), ...own, [MP4UP]: 404 });
+  let plugin = await load();
+  await spend(plugin, 30);
+  assert.equal((await plugin.resolve(EPISODE)).label, "YourUpload");
+  assert.ok(requests.some((r) => /anime-jl|animegratis/.test(r.url)));
+
+  fakeKino(NARUTO);
+  plugin = await load();
+  const ref = Object.keys(NARUTO).find((url) => url.includes("/anime/")).split("/anime/")[1];
+  const before = await plugin.episodes(ref);
+  kino.fetch = async () => { throw kinoError("invalid_request", "too many requests in one call (at most 60)"); };
+  const real = Date.now;
+  Date.now = () => real() + 11 * MINUTE;
+  try { assert.deepEqual((await plugin.episodes(ref)).episodes, before.episodes); } finally { Date.now = real; }
+});
+
 test("un servidor lento no se elige si hay otro que va bien, y queda al final de la lista", async () => {
   const size = 450e6;
   const slow = { height: 1080, seconds: 1400, size, hangs: true };

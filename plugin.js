@@ -100,14 +100,18 @@ function videoNotice(errors) {
 
 // Kino admite 60 consultas por llamada, pero en el celular se ha visto sumarlas entre llamadas hasta cerrar la
 // aplicación. El registro dice cuántas lleva el motor y qué seguía en curso, para encontrar la causa.
+const MAX_REQUESTS = 60;
 let requests = 0;
+// Mientras no se sepa si este motor las suma, se gasta lo justo; pasar de 60 sin rechazo prueba que no.
+const SAVE_FROM = 20;
+const saving = () => requests >= SAVE_FROM && requests <= MAX_REQUESTS;
 const running = new Map();
 function request(url, options) {
   requests++;
   return kino.fetch(url, options);
 }
 const isSpent = (e) => e?.code === "invalid_request" && /too many requests/i.test(e.message);
-const spentDetail = () => `${requests} consultas desde que se abrió; en curso: ${[...running.values()].join(", ")}`;
+const spentDetail = () => `Kino ${kino.appVersion} en ${kino.device}; ${requests} consultas desde que se abrió; en curso: ${[...running.values()].join(", ")}`;
 
 const tracked = (name, run) => async (...args) => {
   const call = {};
@@ -135,6 +139,30 @@ const guarded = (name, run) => tracked(name, async (...args) => {
 const LACKS_MARK = "player_url";
 // Kino corta cada llamada a los 20 s y la búsqueda a los 15 s.
 async function getHtml(url, timeoutMs = 12000) {
+  // Fichas y búsquedas se releen al volver a ellas: se guardan un rato y, si el sitio o Kino no dejan leerlas, vale lo guardado.
+  const lasting = /\/anime\/|\/directorio\?q=/.test(url);
+  const kept = lasting && readPages.get(url);
+  if (kept && Date.now() - kept.at < READ_TTL) return kept.html;
+  try {
+    const html = await readHtml(url, timeoutMs);
+    if (lasting) {
+      readPages.delete(url);
+      readPages.set(url, { html, at: Date.now() });
+      if (readPages.size > MAX_READ) readPages.delete(readPages.keys().next().value);
+    }
+    return html;
+  } catch (e) {
+    if (!kept || e.code === "not_found") throw e;
+    log("se usa lo leído antes:", url.slice(BASE.length), e.code || "", e.message);
+    return kept.html;
+  }
+}
+
+const READ_TTL = 10 * 60 * 1000;
+const MAX_READ = 12;
+const readPages = new Map();
+
+async function readHtml(url, timeoutMs) {
   // Su página de error pesa 600 KB y a veces no termina de llegar: se lee solo hasta la marca.
   const r = await request(url, { timeoutMs, ...(url.includes("/episodio/") ? { stopAt: LACKS_MARK } : {}) });
   if (!r.ok) throw lacksVideo(r) ? failure("missing", "capítulo sin video en el sitio: " + url.slice(BASE.length)) : statusFailure(r.status);
@@ -1699,11 +1727,16 @@ export const resolve = guarded("resolve", async (asked) => {
 async function playChapter(asked) {
   const sheet = sheetOf(asked);
   const tries = newTries();
-  const [own, more] = await Promise.all([chapterCopies(asked, "").catch((e) => e), sheet ? moreEntries(sheet, codeOfSlug(sheet.slug), sheet.number) : []]);
+  const readMore = () => (sheet ? moreEntries(sheet, codeOfSlug(sheet.slug), sheet.number) : []);
+  const reading = chapterCopies(asked, "").catch((e) => e);
+  // Para ahorrar consultas, los otros sitios solo se leen si con los servidores de este no basta.
+  const apart = saving() && Boolean((await reading).entries);
+  const [own, more] = await Promise.all([reading, apart ? [] : readMore()]);
   let cause = own;
-  const entries = joined(own.entries || [], more);
-  if (entries.length) {
-    const errors = [];
+  const errors = [];
+  for (const last of apart ? [false, true] : [true]) {
+    const entries = last && apart ? joined([], await readMore()).filter((e) => !own.entries.some((o) => o.url === e.url)) : joined(own.entries || [], more);
+    if (!entries.length) continue;
     const stream = await playSet(asked, { code: "", entries }, [], errors, tries);
     if (stream) {
       noteLacking(asked, false);
@@ -1789,33 +1822,41 @@ async function playSet(asked, { code, entries }, others, errors, tries) {
     return { ...rest, label: first.label, alternatives: list };
   };
 
-  // Mientras abren los directos se descartan los archivos borrados de los demás.
+  // Mientras abren los directos se descartan los archivos borrados de los demás; ahorrando, cada uno se mira al abrirlo.
   const trouble = recentTrouble();
   const gone = new Set();
-  const checks = Promise.all(by("capture").slice(0, MAX_CHECKS).map(async (entry) => {
+  const checks = Promise.all(by("capture").slice(0, saving() ? 0 : MAX_CHECKS).map(async (entry) => {
     try { await entry.server.check?.(entry.url); }
     catch (e) { gone.add(entry); failed(entry, e); }
   }));
 
   // Los directos se abren a la vez y gana el de mejor calidad; a igual calidad, el orden de SERVERS. Con uno en 1080p no
   // se espera a los lentos: quedan como copias.
-  const waiting = new Set(by("direct"));
+  // Ahorrando se empieza por los dos primeros y los demás entran solo si uno falla.
+  const queue = by("direct");
+  const waiting = new Set(queue.splice(0, saving() ? 2 : queue.length));
   const done = [];
   await new Promise((ready) => {
     // A un servidor que hace poco no respondió no se le espera: si contesta a tiempo, se usa.
     const settled = () => ![...waiting].some((e) => !trouble[e.server.name]) || done.some((o) => o.stream.height >= 1080);
-    for (const entry of [...waiting]) {
+    const start = (entry) => {
       openServer(entry.server, entry.url, true).then((stream) => {
         done.push({ entry, stream });
         if (trouble[entry.server.name]) noteTrouble(entry.server.name, false);
       }, (e) => {
         failed(entry, e);
         if (e.code === "timeout") noteTrouble(entry.server.name, true);
+        const next = !isSpent(e) && queue.shift();
+        if (next) {
+          waiting.add(next);
+          start(next);
+        }
       }).then(() => {
         waiting.delete(entry);
         if (settled()) ready();
       });
-    }
+    };
+    for (const entry of [...waiting]) start(entry);
     if (settled()) ready();
   });
   await checks;
@@ -1828,7 +1869,7 @@ async function playSet(asked, { code, entries }, others, errors, tries) {
   const copiesBut = (used) => {
     const left = opened().filter((o) => o.entry !== used).map((o) => [slow.has(o), lazy(o.entry, o.stream.label)]);
     const rest = captures.filter((e) => e !== used).map((e) => [doubtful(e), lazy(e)]);
-    return [...left, ...rest].sort((a, b) => a[0] - b[0]).map(([, copy]) => copy).concat([...waiting].map((e) => lazy(e)));
+    return [...left, ...rest].sort((a, b) => a[0] - b[0]).map(([, copy]) => copy).concat([...waiting, ...queue].map((e) => lazy(e)));
   };
 
   for (let i = 0; i < MAX_PROBES; i++) {
