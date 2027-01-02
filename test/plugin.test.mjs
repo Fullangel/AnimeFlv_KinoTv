@@ -261,18 +261,24 @@ test("una serie en varios idiomas es una sola tarjeta en el buscador", async () 
   }
 });
 
-test("la ficha ofrece los idiomas y marca el que abre", async () => {
+// Los idiomas se eligen en el botón «Idioma» del reproductor: [{ ref, id, title, current }].
+async function languagesIn(plugin, chapter) {
+  const { root } = await plugin.panel({ kind: "episode", ref: chapter, features: ["screen"] });
+  return (root?.children || []).map(({ title, onTap }) => ({ title, current: !onTap, id: onTap?.go.title.id, ref: onTap?.go.title.ref }));
+}
+
+test("los idiomas se eligen al reproducir y no se cuentan como temporadas", async () => {
   for (const [ref, id] of [["2037/naruto", "2037"], ["2546/naruto-latino", "2546"]]) {
     fakeKino(NARUTO, { idioma: "latino" });
-    const { seasons, episodes } = await (await load()).episodes(ref);
-    assert.deepEqual(seasons.map((s) => [s.ref, s.title]), [["2037/naruto", "Japonés (sub.)"], ["2546/naruto-latino", "Español latino"]]);
-    assert.deepEqual(seasons.filter((s) => s.current).map((s) => s.id), [id]);
-    // El reproductor del celular saca el nombre del selector del número: solo lo lleva el idioma abierto.
-    assert.deepEqual(seasons.filter((s) => s.number === episodes[0].season).map((s) => s.id), [id]);
+    const plugin = await load();
+    const { seasons, episodes, series } = await plugin.episodes(ref);
+    assert.equal(seasons, undefined);
+    assert.match(series.overview, id === "2037" ? /^Idioma: japonés\. También en español latino: .*«Idioma»/ : /^Idioma: español latino\. También en japonés: /);
+    assert.deepEqual((await languagesIn(plugin, episodes[0].ref)).map((v) => [v.title, v.current]), [["Japonés (sub.)", id === "2037"], ["Español latino", id === "2546"]]);
     assert.equal(episodes[0].ref, "51/ao-no-hako-1@" + id);
   }
-  fakeKino({ [BASE + "/anime/12/ao-no-hako"]: animePage([1]) });
-  assert.equal((await (await load()).episodes("12/ao-no-hako")).seasons, undefined);
+  fakeKino({ [BASE + "/anime/99002/unico"]: animePage([1]) });
+  assert.equal((await (await load()).episodes("99002/unico")).seasons, undefined);
 });
 
 test("al cambiar el idioma preferido la portada guardada se arma otra vez", async () => {
@@ -288,7 +294,7 @@ test("la pestaña en español abre el doblaje aunque se prefiera el japones", as
   const plugin = await load();
   const [item] = (await plugin.browse("espanol")).items;
   assert.deepEqual([item.id, item.title], ["2546", "Naruto"]);
-  assert.equal((await plugin.episodes(item.ref)).seasons.find((s) => s.current).id, "2546");
+  assert.match((await plugin.episodes(item.ref)).episodes[0].ref, /@2546$/);
 });
 
 test("los filtros de lista y genero se combinan y lo desconocido se rechaza", async () => {
@@ -533,24 +539,24 @@ const playEnglish = async () => ({ media: [{ url: "https://v.test/lista", mime: 
 test("la ficha ofrece el ingles, con los mismos datos y solo los capitulos doblados", async () => {
   fakeKino({ ...NARUTO, ...ENGLISH });
   const plugin = await load();
-  const { seasons } = await plugin.episodes("2546/naruto-latino");
-  const english = seasons.at(-1);
+  const { episodes } = await plugin.episodes("2546/naruto-latino");
+  const languages = await languagesIn(plugin, episodes[0].ref);
+  const english = languages.at(-1);
   assert.deepEqual([english.id, english.ref, english.title], ["2037-en", "en:7:2037/naruto", "Inglés"]);
   const opened = await plugin.episodes(english.ref);
   assert.deepEqual(opened.episodes.map((e) => e.ref), ["en:7:2037/naruto:1"]);
-  assert.deepEqual(opened.seasons.filter((s) => s.current).map((s) => s.id), ["2037-en"]);
-  assert.deepEqual(opened.seasons.map((s) => s.ref), seasons.map((s) => s.ref));
+  assert.deepEqual((await languagesIn(plugin, opened.episodes[0].ref)).map((v) => [v.title, v.current]), languages.map((v) => [v.title, v.title === "Inglés"]));
 });
 
 test("sin doblaje, con nombres repetidos o con el sitio caido no se ofrece ingles", async () => {
   const same = enCard(1, "Naruto", "Naruto") + enCard(2, "Naruto", "Naruto");
   for (const answer of [enCard(7, "Naruto", "Naruto", { dub: false }), same, enCard(8, "Naruto Shippuuden", "x"), "", 503, undefined]) {
     fakeKino({ ...NARUTO, [enSearch("naruto")]: answer });
-    assert.equal((await (await load()).episodes("2037/naruto")).seasons.length, 2);
+    assert.equal((await languagesIn(await load(), "51/ao-no-hako-1@2037")).length, 2);
   }
   // Una película con el mismo nombre no estorba a la serie.
   fakeKino({ ...NARUTO, [enSearch("naruto")]: enCard(1, "Naruto", "Naruto", { type: "MOVIE" }) + enCard(7, "Naruto", "Naruto") });
-  assert.equal((await (await load()).episodes("2037/naruto")).seasons.at(-1).ref, "en:7:2037/naruto");
+  assert.equal((await languagesIn(await load(), "51/ao-no-hako-1@2037")).at(-1).ref, "en:7:2037/naruto");
 });
 
 test("el ingles se reproduce con subtitulos en español primero y se anota aparte", async () => {
@@ -588,7 +594,7 @@ test("un capitulo sin video suena en otro idioma, la lista lo dice y se anota en
   const stream = await plugin.resolve("51/ao-no-hako-1@2037");
   assert.equal(stream.label, "Inglés · MegaPlay");
   const { episodes: marked, series } = await plugin.episodes("2037/naruto");
-  assert.match(series.overview, /^Idiomas: japonés, .*\n\nEl episodio 1 no tiene video en japonés: se reproduce en /);
+  assert.match(series.overview, /^Idioma: japonés\. También en .*\n\nEl episodio 1 no tiene video en japonés: se reproduce en /);
   assert.match(marked[0].title, /^Episodio 1 \(en (inglés|español latino)\)$/);
   assert.match(marked[0].overview, /^No hay video en japonés: se reproduce en /);
   assert.equal(marked[1].title, "Episodio 2");
@@ -694,6 +700,47 @@ test("sin AniList la portada sale igual, la pestaña lo dice y no se insiste", a
   assert.match((await plugin.screenEvent({ name: "tab", arg: "top", state: {}, ...PHONE })).state.failed, /AniList/);
   assert.equal(await plugin.homeSection({ id: "top", tab: "anime" }), null);
   assert.equal(requests.filter((r) => r.url === ANILIST).length, 1);
+});
+
+// AniList enlaza cada temporada con la de al lado, y lo que queda lejos llega con la lista vacía.
+const CHAIN = [["Shingeki no Kyojin", "TV"], ["Shingeki no Kyojin Season 2", "TV"], ["Shingeki no Kyojin: La Pelicula", "MOVIE"], ["Shingeki no Kyojin Season 3", "TV"],
+  ["Shingeki no Kyojin Season 3 Part 2", "TV"], ["Shingeki no Kyojin: The Final Season", "TV"], ["Shingeki no Kyojin: The Final Season Part 2", "TV"], ["Shingeki no Kyojin 9", "TV"]];
+const linked = (i, steps) => ({ ...media(CHAIN[i][0], { format: CHAIN[i][1] }), id: i + 1, type: "ANIME", startDate: { year: 2010 + i, month: 1 },
+  relations: { edges: steps ? [["PREQUEL", i - 1], ["SEQUEL", i + 1]].filter(([, j]) => CHAIN[j]).map(([relationType, j]) => ({ relationType, node: linked(j, steps - 1) })) : [] } });
+const chained = (at) => ({ query, variables }) => JSON.stringify({ data: variables?.q ? { list: { media: [linked(at, 2)] } }
+  : Object.fromEntries([...query.matchAll(/m(\d+): Media/g)].map(([, id]) => ["m" + id, linked(id - 1, 2)])) });
+
+test("la lista de temporadas trae las del anime, en orden y en el idioma abierto, y se guarda", async () => {
+  const slug = "4010/shingeki-no-kyojin-the-final-season";
+  const page = { [`${BASE}/anime/${slug}`]: animePage([1]).replace(/<h1 class="title">[^<]*/, '<h1 class="title">' + CHAIN[5][0]) };
+  const { requests, storage } = fakeKino({ ...page, [ANILIST]: chained(5) });
+  const { seasons, episodes, series } = await (await load()).episodes(slug);
+  assert.deepEqual(seasons.map((s) => [s.title, parseInt(s.ref, 10)]), [["Temporada 1", 829], ["Temporada 2", 2393], ["Temporada 3", 2730], ["Temporada 3, parte 2", 3257],
+    ["Temporada 4 · The Final Season", 4010], ["Temporada 4, parte 2 · The Final Season", 4366]]);
+  assert.deepEqual(seasons.filter((s) => s.current).map((s) => [s.id, s.number]), [["4010", episodes[0].season]]);
+  assert.equal(series.family, undefined);
+  const asked = requests.filter((r) => r.url === ANILIST).length;
+  assert.ok(asked <= 5, asked + " consultas");
+  const again = fakeKino({ ...page, [ANILIST]: 500 }, { storage });
+  assert.equal((await (await load()).episodes(slug)).seasons.length, seasons.length);
+  assert.equal(again.requests.filter((r) => r.url === ANILIST).length, 0);
+});
+
+test("sin AniList salen las temporadas que solo cambian de numero", async () => {
+  fakeKino({ [BASE + "/anime/2713/sousou-no-frieren-2nd-season"]: animePage([1]), [ANILIST]: 500 });
+  const { seasons, episodes } = await (await load()).episodes("2713/sousou-no-frieren-2nd-season");
+  assert.deepEqual(seasons.map((s) => [s.title, s.ref, s.number]), [["Temporada 1", "5167/sousou-no-frieren", undefined], ["Temporada 2", "2713/sousou-no-frieren-2nd-season", 2]]);
+  assert.equal(episodes[0].season, 2);
+});
+
+test("una temporada que no esta en el idioma abierto lo dice", async () => {
+  // Ajin tiene sus dos temporadas en latino; la tercera de One Punch Man solo está en japonés.
+  fakeKino({ [BASE + "/anime/2621/ajin-latino"]: animePage([1]), [ANILIST]: 500 });
+  const ajin = (await (await load()).episodes("2621/ajin-latino")).seasons;
+  assert.deepEqual(ajin.slice(0, 2).map((s) => [s.title, s.ref]), [["Temporada 1", "2621/ajin-latino"], ["Temporada 2", "2675/ajin-segunda-temporada-latino"]]);
+  fakeKino({ [BASE + "/anime/2565/one-punch-man-latino"]: animePage([1]), [ANILIST]: 500 });
+  const punch = (await (await load()).episodes("2565/one-punch-man-latino")).seasons;
+  assert.match(punch.find((s) => s.title.startsWith("Temporada 3")).title, /^Temporada 3 \(en japonés\)$/);
 });
 
 test("recomienda segun lo ultimo que se vio, sin lo ya visto y solo si es el mismo anime", async () => {
@@ -830,10 +877,11 @@ test("un idioma que solo tiene anime-jl.net se ofrece en la ficha, se reproduce 
     [ficha + "/episodio-2"]: jlVideo("https://hglink.to/e/1", "https://bysezoxexe.com/e/2") };
   fakeKino(pages, { capture: captureAny, progress });
   const plugin = await load();
-  const { seasons } = await plugin.episodes("99001/nuevo-2nd-season");
-  assert.deepEqual(seasons.map((s) => s.title), ["Japonés (sub.)", "Español latino"]);
-  const latino = await plugin.episodes(seasons[1].ref);
-  assert.deepEqual(latino.seasons.map((s) => Boolean(s.current)), [false, true]);
+  const languages = await languagesIn(plugin, "51/nuevo-2nd-season-1@99001");
+  assert.deepEqual(languages.map((v) => v.title), ["Japonés (sub.)", "Español latino"]);
+  const latino = await plugin.episodes(languages[1].ref);
+  assert.deepEqual((await languagesIn(plugin, latino.episodes[0].ref)).map((v) => v.current), [false, true]);
+  assert.equal(latino.episodes[0].season, 2);
   assert.deepEqual(latino.episodes.map((e) => e.number), [1, 2]);
   const stream = await plugin.resolve(latino.episodes[1].ref);
   assert.equal(stream.label, "Latino · Byse");
@@ -932,7 +980,7 @@ test("el boton de idioma del reproductor abre la ficha de cada idioma", async ()
   }
   assert.deepEqual((await tiles("en:7:2037/naruto:1")).map(([, ref]) => Boolean(ref)), [true, true, false]);
   const textOf = async (context) => (await plugin.panel(context)).elements[0].text;
-  assert.equal(await textOf({ kind: "episode", ref: EPISODE }), "También está en español latino, inglés. Cámbialo en la ficha del anime.");
+  assert.equal(await textOf({ kind: "episode", ref: EPISODE }), "También está en español latino, inglés. Para cambiarlo desde aquí, activa las pantallas de plugins en los ajustes de Kino.");
   assert.match(await textOf({ kind: "movie", ref: "pelicula/20/peli" }), /Servidor/);
   assert.match(await textOf({ kind: "episode", ref: "51/ao-no-hako-1@12", features }), /solo está en japonés/);
 });

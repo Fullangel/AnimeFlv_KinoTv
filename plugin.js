@@ -593,7 +593,7 @@ function infoOf(html, slug) {
 }
 
 // El ref de un capítulo lleva detrás el id de su ficha: "98141/anime-12@6408".
-function episodesIn(html, id) {
+function episodesIn(html, id, season) {
   const eps = [];
   const seen = new Set();
   for (const link of listChunk(html, "episodes-list").match(/<a\b[^>]*>/gi) || []) {
@@ -601,7 +601,7 @@ function episodesIn(html, id) {
     const number = m ? Number(m[2]) : NaN;
     if (!m || seen.has(number)) continue;
     seen.add(number);
-    eps.push({ season: 1, number, ref: m[1] + "@" + id, title: "Episodio " + number });
+    eps.push({ season, number, ref: m[1] + "@" + id, title: "Episodio " + number });
   }
   return eps.sort((a, b) => a.number - b.number);
 }
@@ -618,10 +618,10 @@ async function infoWithArt(html, slug, movie) {
 async function chaptersOf({ slug, id, tip, dub }, wait) {
   if (dub) {
     const [html, numbers] = await Promise.all([animePage(slug, wait), dubChapters({ slug, id }, dub)]);
-    return { html, list: numbers.map((number) => ({ season: 1, number, ref: `jl:${dub}:${slug}:${number}`, title: "Episodio " + number })) };
+    return { html, list: numbers.map((number) => ({ season: seasonOf(slug), number, ref: `jl:${dub}:${slug}:${number}`, title: "Episodio " + number })) };
   }
   const [html, english] = await Promise.all([animePage(slug, wait), tip && englishChapters(tip)]);
-  const list = english ? english.map(({ number }) => ({ season: 1, number, ref: `en:${tip}:${id}/${slug.slice(slug.indexOf("/") + 1)}:${number}`, title: "Episodio " + number })) : episodesIn(html, id);
+  const list = english ? english.map(({ number }) => ({ season: seasonOf(slug), number, ref: `en:${tip}:${id}/${slug.slice(slug.indexOf("/") + 1)}:${number}`, title: "Episodio " + number })) : episodesIn(html, id, seasonOf(slug));
   if (!list.length) throw failure("noChapters", "la serie " + slug + " no tiene capítulos");
   return { html, list };
 }
@@ -638,7 +638,8 @@ async function firstWithChapters(wanted, others) {
   }
 }
 
-// Kino pinta `seasons` como un selector en la ficha: aquí son los idiomas del anime.
+// Kino pinta `seasons` como un selector, en la ficha y en «Episodios» del reproductor: son las temporadas del anime, que
+// el sitio guarda en fichas sueltas. Los idiomas no van ahí, porque Kino los cuenta como temporadas: están en el botón «Idioma».
 export const episodes = guarded("episodes", async (ref) => {
   const asked = readRef(ref);
   const apart = asked.tip || asked.dub;
@@ -648,19 +649,89 @@ export const episodes = guarded("episodes", async (ref) => {
   ]);
   const versions = languagesOf(shown, asked, dubs, english, wanted);
   const lacking = apart ? "" : markLacking(list, shown, english);
-  const series = await infoWithArt(html, shown.slug, false);
+  const { family, ...series } = await infoWithArt(html, shown.slug, false);
+  const seasons = await seasonsOf(shown, family, versions.find((v) => v.current));
   if (lacking) series.overview = [lacking, series.overview].filter(Boolean).join("\n\n");
   if (shown !== wanted) series.overview = [`Todavía no hay capítulos en ${SAID[wanted.code]}: se muestran en ${SAID[shown.code]}.`, series.overview].filter(Boolean).join("\n\n");
-  if (versions.length > 1) series.overview = [`Idiomas: ${versions.map((v) => SAID[v.code]).join(", ")}. Cámbialo ${kino.device === "tv" ? "junto a los episodios" : "con el botón que lleva su nombre"}.`, series.overview].filter(Boolean).join("\n\n");
+  if (versions.length > 1) series.overview = [`Idioma: ${SAID[versions.find((v) => v.current).code]}. También en ${versions.filter((v) => !v.current).map((v) => SAID[v.code]).join(", ")}: cámbialo con el botón «Idioma» al reproducir.`, series.overview].filter(Boolean).join("\n\n");
   return {
     series, episodes: list,
-    ...(versions.length > 1 ? { seasons: versions.map(({ current, code, ...v }) => (current ? { ...v, current, number: PLAYING_SEASON } : v)) } : {}),
+    // En el celular el reproductor busca el nombre de la temporada por su número. Solo lo lleva la que está abierta: a las
+    // demás Kino les añadiría «T1» al título.
+    ...(seasons.length > 1 ? { seasons: seasons.map((v) => (v.current ? { ...v, number: list[0].season } : v)) } : {}),
   };
 });
 
-// En el celular el reproductor busca el nombre de la temporada por su número: sin él escribe «Temporada 1» en vez del idioma.
-// Solo lo lleva el que suena; a los demás Kino les añadiría «T1» al título.
-const PLAYING_SEASON = 1;
+// Número de temporada que dice el propio nombre: "X 2nd Season", "X S2", "X III", "X 2"; 0 si no lo dice.
+function numberIn(title) {
+  const words = plainText(title).replace(/ (?:latino|castellano|sub ingles)$/, "").replace(/ part \d$/, "");
+  const [, ...found] = /\bseason (\d\d?)\b|\b(\d\d?)(?:st|nd|rd|th) season\b|\b(second|third|fourth) season\b|\bs(\d)\b|\S (ii|iii|iv|[2-9])$/.exec(words) || [];
+  const number = found.find(Boolean);
+  return Number(ORDINALS[number] || number || 0);
+}
+
+// La que llevan los capítulos sale solo del enlace, para que no cambie si AniList no responde.
+const seasonOf = (slug) => numberIn(slug.slice(slug.indexOf("/") + 1).replace(/-/g, " ")) || 1;
+
+// «Temporada 2», «Temporada 3, parte 2» o, si el nombre no trae número, «Temporada 4 · Katanakaji no Sato-hen».
+function seasonNames(titles) {
+  let number = 0;
+  let wasFinal = false;
+  return titles.map((title, i) => {
+    const told = numberIn(title);
+    const part = Number((/\bpart (\d)\b/i.exec(title) || [])[1] || 1);
+    const final = /\bfinal season\b/i.test(title);
+    if (told) number = told;
+    else if (!number || !(part > 1 || (final && wasFinal))) number += 1;
+    wasFinal = final;
+    const own = title.toLowerCase().startsWith(titles[0].toLowerCase()) ? title.slice(titles[0].length) : title;
+    const name = told || !i ? "" : own.replace(/\(TV\)|\bpart \d\b/gi, "").replace(/^[\s:–-]+|[\s:–-]+$/g, "");
+    return `Temporada ${number}` + (part > 1 ? `, parte ${part}` : "") + (name ? " · " + shorten(name, 40) : "");
+  });
+}
+
+// Las temporadas del anime que tiene el sitio, cada una en el idioma abierto si existe en él. `family` es la lista de AniList;
+// sin ella valen las fichas que se llaman igual salvo por el número.
+async function seasonsOf(shown, family, open) {
+  const list = family?.length ? family : numberedSheets(shown);
+  const names = seasonNames(list.map((s) => s.names[0]));
+  const seen = new Set([animeId(shown.id)]);
+  const found = list.map((s, i) => ({ slug: s.slug || slugOf({ title: { romaji: s.names[0], english: s.names[1] } }), title: names[i], own: s.own }))
+    .filter(({ slug, own }) => own || (slug && !seen.has(animeId(parseInt(slug, 10))) && seen.add(animeId(parseInt(slug, 10)))));
+  return Promise.all(found.slice(0, MAX_SEASONS).map(async ({ slug, title: name, own }) => {
+    if (own) return { id: open.id, ref: open.ref, title: name, current: true };
+    const { code, ...sheet } = await sheetIn(slug, open.code);
+    return { ...sheet, title: name + (code === open.code ? "" : ` (en ${SAID[code]})`) };
+  }));
+}
+
+const MAX_SEASONS = 20;
+
+function numberedSheets(shown) {
+  const sheet = (slug) => {
+    const name = plainSlug({ id: parseInt(slug, 10), slug });
+    return { slug, base: name.replace(SEASON, ""), names: [name.replace(/-/g, " ")], number: seasonOf("/" + name) };
+  };
+  const own = { ...sheet(shown.slug), own: true };
+  const others = INDEX.split("|").filter((line) => line[0] !== "*" && line.includes("/" + own.base)).map((line) => sheet(line.split("=")[1]));
+  return [own, ...others.filter((s) => s.base === own.base && s.number !== own.number)].sort((a, b) => a.number - b.number);
+}
+
+// La ficha de un anime en un idioma o, si no está en él, en el preferido.
+async function sheetIn(slug, code) {
+  const id = parseInt(slug, 10);
+  const versions = animes.get(id)?.versions || [{ id, slug, code: codeOfSlug(slug) }];
+  const own = versions.find((v) => v.code === code && !NO_VIDEO.has(v.id));
+  const main = mainOf({ id, slug });
+  if (!own && code === "E") {
+    const english = await findEnglish(main);
+    if (english) return { id: main.id + ENGLISH_ID, ref: `en:${english.tip}:${main.slug}`, code };
+  } else if (!own && missingCodes(main, await dubSheets(main, false).catch(() => [])).includes(code)) {
+    return { id: main.id + "-" + code, ref: `jl:${code}:${main.slug}`, code };
+  }
+  const sheet = own || byPreference(versions)[0];
+  return { id: String(sheet.id), ref: sheet.slug, code: sheet.code };
+}
 
 // Los idiomas de un anime, con la ficha de cada uno; `asked` es la que se abrió y `shown` la del sitio que la respalda.
 function languagesOf(shown, asked, dubs, english, wanted) {
@@ -709,7 +780,7 @@ export const panel = tracked("panel", async (context) => {
   const versions = await languagesPlaying(asked);
   if (versions.length < 2) return only(`Este anime solo está en ${SAID[versions[0].code]}.`);
   // Con las pantallas de plugins apagadas Kino solo admite el panel sencillo, que no puede abrir una ficha.
-  if (!context.features?.includes("screen")) return only(`También está en ${versions.filter((v) => !v.current).map((v) => SAID[v.code]).join(", ")}. Cámbialo en la ficha del anime.`);
+  if (!context.features?.includes("screen")) return only(`También está en ${versions.filter((v) => !v.current).map((v) => SAID[v.code]).join(", ")}. Para cambiarlo desde aquí, activa las pantallas de plugins en los ajustes de Kino.`);
   const title = (context.title || asked.slug.slice(asked.slug.indexOf("/") + 1).replace(/-/g, " ")).slice(0, 200);
   return {
     format: "screen", title: "Idioma",
@@ -1957,18 +2028,47 @@ async function similarRow() {
   return [];
 }
 
-// Nota y géneros que le faltan a la ficha del sitio. Nunca impide abrirla.
+// AniList guarda cada temporada aparte, unida a la anterior y a la siguiente. Una consulta trae dos pasos de la cadena;
+// más adentro contesta una lista vacía, así que una ficha sin enlaces es una por la que falta seguir.
+const LINKED = "id format startDate { year month } title { romaji english }";
+const chainQuery = (steps) => (steps ? `relations { edges { relationType node { type ${LINKED} ${chainQuery(steps - 1)} } } }` : "");
+
+const MAX_ROUNDS = 4;
+
+// Las temporadas en orden: [{ names, own }]. Las películas del medio solo sirven para llegar a la siguiente.
+async function familyIn(media, wait) {
+  const all = new Map();
+  const isOpen = (node) => Boolean(node?.relations?.edges?.length);
+  const walk = (node) => {
+    if (!isOpen(all.get(node.id))) all.set(node.id, node);
+    for (const { relationType, node: next } of node.relations?.edges || []) {
+      if (/^(?:PRE|SE)QUEL$/.test(relationType) && next.type === "ANIME") walk(next);
+    }
+  };
+  walk(media);
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const ends = [...all.values()].filter((m) => !isOpen(m)).slice(0, 4);
+    if (!ends.length) break;
+    Object.values(await askTops(`{ ${ends.map(({ id }) => `m${id}: Media(id: ${id}) { ${LINKED} ${chainQuery(2)} }`).join(" ")} }`, {}, wait)).forEach(walk);
+  }
+  const when = ({ startDate: d }) => (d?.year || 9999) * 12 + (d?.month || 12);
+  const seasons = [...all.values()].filter((m) => m.id === media.id || ["TV", "ONA"].includes(m.format) || (m.format === "SPECIAL" && /\bseason\b/i.test(m.title.romaji))).sort((a, b) => when(a) - when(b));
+  return seasons.map(({ id, title }) => ({ names: [title.romaji, title.english].filter(Boolean), ...(id === media.id ? { own: true } : {}) }));
+}
+
+// Nota y géneros que le faltan a la ficha del sitio y, en una serie, sus temporadas. Nunca impide abrirla.
 async function ratingAndGenres({ title, genres = [] }, movie, wait) {
   const kept = readKept(SHEETS_KEY);
   const key = keyOf(title, movie);
   try {
-    if (!(kept[key] && Date.now() - kept[key].at < TOPS_KEEP)) {
-      const media = await findMedia(title, movie, MEDIA, wait);
-      kept[key] = { at: Date.now(), ...(media ? { rating: ratingOf(media), genres: genresIn(media) } : {}) };
+    if (!(kept[key] && Date.now() - kept[key].at < TOPS_KEEP && (movie || kept[key].family))) {
+      const media = await findMedia(title, movie, movie ? MEDIA : `${MEDIA} ${LINKED.replace(/ title.*| ?format/g, "")} ${chainQuery(2)}`, wait);
+      const family = media && !movie ? await familyIn(media, 1500) : [];
+      kept[key] = { at: Date.now(), ...(media ? { rating: ratingOf(media), genres: genresIn(media) } : {}), ...(movie ? {} : { family }) };
       keep(SHEETS_KEY, Object.fromEntries(Object.entries(kept).sort((a, b) => b[1].at - a[1].at).slice(0, MAX_SHEETS)));
     }
     const all = [...new Set([...genres, ...(kept[key].genres || [])])].slice(0, 5);
-    return { rating: kept[key].rating, genres: all.length ? all : undefined };
+    return { rating: kept[key].rating, genres: all.length ? all : undefined, ...(movie ? {} : { family: kept[key].family }) };
   } catch (e) {
     log("ficha de AniList:", e.code || "", e.message);
     return {};
