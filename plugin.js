@@ -1,4 +1,4 @@
-// Kino plugin: Nakama (tyanime.net y anikoto.cz) — portada, fichas, capítulos, catálogo, búsqueda y reproducción.
+// Kino plugin: Nakama — portada, fichas, capítulos, catálogo, búsqueda y reproducción.
 // Un solo archivo ESM, sin DOM ni dependencias, para QuickJS.
 
 const BASE = "https://tyanime.net";

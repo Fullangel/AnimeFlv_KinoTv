@@ -16,5 +16,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node sdk/validate.mjs . --repo Fullangel/TYAnime_KinoTv
+      - run: node sdk/validate.mjs . --repo Fullangel/Nakama_KinoTv
       - run: node --test test/plugin.test.mjs
