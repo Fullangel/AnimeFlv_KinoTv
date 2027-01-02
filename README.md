@@ -18,6 +18,7 @@
 ## Qué incluye
 
 - **Un anime, todos sus idiomas:** cuando el sitio lo tiene en japonés con subtítulos y doblado al español (latino o castellano), sale una sola vez y el idioma se elige con el botón «Idioma» al reproducir. En las películas, el otro idioma aparece en la lista de servidores; si el idioma pedido no tiene video, el plugin avisa antes de reproducir otro, también en los capítulos de una serie.
+- **Pregunta el idioma al tocar un anime** en la portada de Nakama, si está en más de uno. Lo que sigues viendo se abre directo.
 - **Botón «Idioma» en el reproductor:** dice en qué idioma suena la serie, muestra los demás y abre la ficha del que elijas. En el celular está arriba a la derecha.
 - **Todas las temporadas juntas:** el sitio guarda cada temporada en una ficha suelta; aquí salen en orden en un solo selector, en la ficha y en «Episodios» del reproductor, y cada una abre en el idioma que estás viendo si existe. El orden sale de AniList.
 - **Sin huecos:** si al sitio le falta el video de un capítulo, se reproduce el mismo capítulo en otro idioma, y la lista lo dice antes de tocarlo. Una película que solo está en otro idioma lo avisa antes de abrirse.
@@ -83,7 +84,7 @@ Para buscar más servidores, el plugin consulta en anime-jl.net y animegratis.ne
 - Uqload puede fallar al conectar con su servidor de video.
 - De muchos animes el sitio solo tiene una versión, y el doblaje puede tener menos episodios que el japonés.
 - El inglés tarda unos 10 segundos en empezar, y solo se ofrece si el título se llama igual en los dos sitios.
-- Kino solo da un selector por ficha y cuenta todo lo que hay en él como temporadas. Por eso el idioma se cambia con el botón «Idioma» al reproducir; la descripción del anime dice en cuál estás y cuáles hay.
+- Kino solo da un selector por ficha y cuenta todo lo que hay en él como temporadas. Por eso el idioma se elige en la portada de Nakama o con el botón «Idioma» al reproducir, y desde el buscador o el Inicio de Kino se abre el preferido; la descripción del anime dice en cuál estás y cuáles hay.
 - Al cambiar de temporada dentro de la ficha, Kino conserva el título y la sinopsis de la que abriste.
 - Cuando el nombre de una temporada no trae número (los arcos de *Kimetsu no Yaiba*, por ejemplo), se numera por orden de estreno y puede no coincidir con otros sitios.
 - Algunos animes se anuncian en el sitio antes de tener capítulos.

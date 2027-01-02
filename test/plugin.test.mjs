@@ -77,7 +77,7 @@ test("los destacados salen de los ultimos episodios, nunca de un anime sin capit
   const { state } = await plugin.screenEvent({ name: "open" });
   for (const caps of [["immersive"], []]) {
     const drawn = JSON.stringify(await plugin.screen({ state, caps }));
-    const stars = drawn.split('"labelText":"Ver ahora"').slice(1).map((s) => /"ref":"([^"]+)"/.exec(s)[1]);
+    const stars = drawn.split('"labelText":"Ver ahora"').slice(1).map((s) => /"ref\\?":\\?"([^"\\]+)/.exec(s)[1]);
     assert.deepEqual(stars, ["10/serie", "pelicula/20/peli"]);
   }
   // Sin episodios no hay destacados, pero las filas siguen.
@@ -640,6 +640,29 @@ test("una pelicula que suena en la copia inglesa lo avisa y sale en seguir viend
   const sent = "plg1:tyanime:" + Buffer.from(JSON.stringify({ r: ref })).toString("base64url");
   await plugin.playerEvent({ type: "paused" }, { ref: sent, kind: "movie", positionMs: 6e5, durationMs: 36e5 });
   assert.match(await shelf(plugin), /"Inglés · Quedan 50 min"/);
+});
+
+test("al tocar una serie en la portada se pregunta el idioma, si hay mas de uno", async () => {
+  const ask = async (item, idioma, pages = {}) => {
+    fakeKino({ ...NARUTO, ...ENGLISH, ...pages }, { idioma });
+    return (await load()).screenEvent({ name: "idioma", arg: JSON.stringify({ kind: "series", title: "Naruto", ...item }), state: {}, ...PHONE });
+  };
+  const naruto = { id: "2037", ref: "2037/naruto" };
+  const { menu } = await ask(naruto);
+  assert.equal(menu.title, "Naruto");
+  assert.deepEqual(menu.items.map((i) => i.label), ["Japonés (sub.)", "Español latino", "Inglés"]);
+  assert.deepEqual(menu.items[1].onTap.go.title, { ref: "2546/naruto-latino", kind: "series", id: "2546", title: "Naruto" });
+  // El preferido va primero, y el de la tarjeta si ya es un doblaje.
+  assert.equal((await ask(naruto, "latino")).menu.items[0].label, "Español latino");
+  assert.equal((await ask({ id: "2546", ref: "2546/naruto-latino" })).menu.items[0].label, "Español latino");
+  // Con un solo idioma, o con los otros sitios caídos, se abre sin preguntar.
+  assert.equal((await ask({ id: "99002", ref: "99002/unico", title: "Unico" })).go.title.ref, "99002/unico");
+  // Las tarjetas de la portada preguntan; las del Inicio de Kino no pueden.
+  fakeKino(LISTED, { tmdb: HERO });
+  const plugin = await load();
+  const { state } = await plugin.screenEvent({ name: "open", state: {}, ...PHONE });
+  assert.match(JSON.stringify(await plugin.screen({ state, ...PHONE })), /"event":"idioma"/);
+  assert.doesNotMatch(JSON.stringify(await plugin.homeSection({ id: "espanol", tab: "anime" })), /"event"/);
 });
 
 test("el logotipo cabe en la proporcion que admite Kino", () => {

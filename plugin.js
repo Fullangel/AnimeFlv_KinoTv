@@ -2162,8 +2162,9 @@ function shorten(value, max) {
 
 // ---------- piezas de las pantallas ----------
 const openTitle = ({ ref, kind, id, title }) => ({ go: { title: { ref, kind, id, title: title.slice(0, 200) } } });
-// En las pantallas propias, una película que suena en otro idioma lo pregunta antes. `quiet`: donde no se puede, o ya se vio.
-const tapOf = (item) => (!item.quiet && noticeOf(item) ? { event: "idioma", arg: JSON.stringify({ ref: item.ref, kind: item.kind, id: item.id, title: item.title.slice(0, 200) }) } : openTitle(item));
+// En las pantallas propias, una serie pregunta el idioma y una película que suena en otro lo avisa. `quiet`: donde no se
+// puede preguntar, o lo que ya se está viendo.
+const tapOf = (item) => (!item.quiet && (item.kind === "series" || noticeOf(item)) ? { event: "idioma", arg: JSON.stringify({ ref: item.ref, kind: item.kind, id: item.id, title: item.title.slice(0, 200) }) } : openTitle(item));
 const searchButton = { type: "IconButton", icon: "search", labelText: "Buscar en Nakama", onPressed: { go: { search: { q: "" } } } };
 
 function starCard(item) {
@@ -2693,8 +2694,24 @@ function newsDialog(route) {
   };
 }
 
-function languageDialog(arg) {
+// El primero es el de la tarjeta si es un doblaje; si no, el preferido.
+async function languageMenu(item) {
+  const versions = await languagesPlaying(readRef(item.ref));
+  if (versions.length < 2) return openTitle(item);
+  const own = versions.find((v) => v.current)?.code;
+  const order = (own === "J" ? "" : own) + ORDERS[preferred()] + "E";
+  return {
+    menu: {
+      title: item.title,
+      items: versions.sort((a, b) => order.indexOf(a.code) - order.indexOf(b.code))
+        .map((v) => ({ label: v.title, icon: "language", onTap: openTitle({ ...item, ref: v.ref, id: v.id }) })),
+    },
+  };
+}
+
+function languageQuestion(arg) {
   const item = JSON.parse(arg);
+  if (item.kind === "series") return languageMenu(item);
   return {
     dialog: {
       title: item.title, body: noticeOf(item),
@@ -2742,7 +2759,7 @@ export const screen = tracked("screen", async ({ state, caps = [], device, inset
 });
 
 export const screenEvent = tracked("screenEvent", async (event) => {
-  if (event.name === "idioma") return languageDialog(event.arg);
+  if (event.name === "idioma") return languageQuestion(event.arg);
   if (event.name === "abrir") return openTitle(JSON.parse(event.arg));
   if (event.name === "serie") return openTitle({ ...JSON.parse(event.arg), kind: "series" });
   const answer = await answerEvent(event);
